@@ -1,0 +1,13 @@
+export { default as ConsultationScreen } from './ConsultationScreen';
+export { default as ConsultationCategorieScreen } from './ConsultationCategorieScreen';
+export { default as HomeScreen } from './HomeScreen';
+export { default as PharmacieScreen } from './PharmacieScreen';
+export { default as PlanScreen } from './PlanScreen';
+export { default as WalletScreen } from './WalletScreen';
+export { default as DetailOrdonnanceScreen } from './DetailOrdonnanceScreen';
+export { default as SignupScreen } from './SignupScreen';
+export { default as OrdonnancesScreen } from './OrdonnancesScreen';
+export { default as TraitementScreen } from './TraitementScreen';
+export { default as GrossesseScreen } from './GrossesseScreen';
+export { default as AntecedentScreen } from './AntecedentScreen';
+export { default as ConversationScreen } from './ConversationScreen';

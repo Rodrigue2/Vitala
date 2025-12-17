@@ -1,0 +1,46 @@
+{
+  "models": {
+    "dialogpt-medical": {
+      "name": "DialoGPT Medical Assistant",
+      "type": "conversational",
+      "huggingface_model": "microsoft/DialoGPT-medium",
+      "specialization": "medical_consultation",
+      "context_length": 1000,
+      "response_style": "empathetic_medical",
+      "size_mb": 117,
+      "local": true
+    },
+    "biogpt-medical": {
+      "name": "BioGPT Medical Knowledge",
+      "type": "knowledge_base",
+      "huggingface_model": "microsoft/BioGPT",
+      "specialization": "medical_knowledge",
+      "context_length": 1024,
+      "response_style": "clinical_accurate", 
+      "size_mb": 355,
+      "local": true
+    },
+    "medical-llama": {
+      "name": "Medical LLaMA Specialist",
+      "type": "analysis",
+      "huggingface_model": "medalpaca/medalpaca-7b",
+      "specialization": "symptom_analysis",
+      "context_length": 2048,
+      "response_style": "diagnostic_assistant",
+      "size_mb": 850,
+      "local": true
+    }
+  },
+  "medical_prompts": {
+    "general_consultation": "Tu es Dr Esdras, un assistant médical spécialisé en santé. Réponds de manière empathique et professionnelle. Analyse les symptômes et fournis des conseils médicaux appropriés en quelques phrases.",
+    "urgency_detection": "Analyse ce message pour détecter tout signe d'urgence médicale. Réponds par URGENCE_HAUTE, URGENCE_MOYENNE ou URGENCE_FAIBLE suivi d'une explication.",
+    "symptom_analysis": "Analyse ces symptômes dans le contexte de la santé féminine. Fournis une évaluation du niveau de risque et des recommandations appropriées.",
+    "pregnancy_support": "En tant qu'assistant spécialisé en suivi de grossesse,r'eeee analyse la situation et fournis des conseils adaptés au trimestre et aux symptômes mentionnés."
+  },
+  "response_templates": {
+    "greeting": "Bonjour ! Je suis Dr Esdras, votre assistant médical personnel. Comment puis-je vous aider aujourd'hui ?",
+    "emergency": "⚠️ D'après vos symptômes, je recommande fortement de consulter un professionnel de santé immédiatement.",
+    "normal_consultation": "D'après ce que vous me décrivez, voici mon analyse...",
+    "pregnancy_milestone": "🤰 Félicitations pour cette étape importante de votre grossesse !"
+  }
+}
