@@ -10,7 +10,11 @@ export const ProactiveNotificationTrigger: React.FC = () => {
         // Simulation: Send a proactive message after 5 seconds of app launch
         const timer = setTimeout(() => {
             if (!activeNotification) {
-                setNotification("Dr Esdras: Avez-vous bien dormi ? 🌙", 8000);
+                setNotification(
+                    "Dr Esdras: Avez-vous bien dormi ? 🌙",
+                    10000,
+                    "J'aimerais parler de mon sommeil. Dr Esdras, pourquoi me demandez-vous cela ?"
+                );
             }
         }, 5000);
 

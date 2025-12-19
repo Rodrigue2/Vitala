@@ -8,10 +8,12 @@ interface AIContextType {
   isAIReady: boolean;
   isAIInitialized: boolean;
   activeNotification: string | null;
+  preFilledMessage: string | null;
   setAIService: (service: MedicalAIService, ready: boolean) => void;
   getAIStatus: () => AIStatus;
-  setNotification: (text: string, duration?: number) => void;
+  setNotification: (text: string, duration?: number, preFill?: string) => void;
   clearNotification: () => void;
+  consumePreFilledMessage: () => string | null;
 }
 
 interface AIStatus {
@@ -28,6 +30,7 @@ export const AIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [isAIReady, setIsAIReady] = useState(false);
   const [isAIInitialized, setIsAIInitialized] = useState(false);
   const [activeNotification, setActiveNotification] = useState<string | null>(null);
+  const [preFilledMessage, setPreFilledMessage] = useState<string | null>(null);
   const [notificationTimer, setNotificationTimer] = useState<NodeJS.Timeout | null>(null);
 
   const setAIService = (service: MedicalAIService, ready: boolean) => {
@@ -47,13 +50,16 @@ export const AIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
     };
   };
 
-  const setNotification = (text: string, duration: number = 5000) => {
+  const setNotification = (text: string, duration: number = 5000, preFill: string | null = null) => {
     // Clear existing timer if any
     if (notificationTimer) {
       clearTimeout(notificationTimer);
     }
 
     setActiveNotification(text);
+    if (preFill) {
+      setPreFilledMessage(preFill);
+    }
 
     // Auto-clear notification after duration
     const timer = setTimeout(() => {
@@ -70,6 +76,14 @@ export const AIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
       setNotificationTimer(null);
     }
     setActiveNotification(null);
+    // Note: We don't automatically clear preFilledMessage here, 
+    // it's cleared when consumed by the chat.
+  };
+
+  const consumePreFilledMessage = () => {
+    const msg = preFilledMessage;
+    setPreFilledMessage(null);
+    return msg;
   };
 
   return (
@@ -78,10 +92,12 @@ export const AIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
       isAIReady,
       isAIInitialized,
       activeNotification,
+      preFilledMessage,
       setAIService,
       getAIStatus,
       setNotification,
-      clearNotification
+      clearNotification,
+      consumePreFilledMessage
     }}>
       {children}
     </AIContext.Provider>

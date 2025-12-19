@@ -727,14 +727,23 @@ const HomeScreen = ({ navigation }: Props) => {
         <View style={styles.header}>
           <View style={{ flex: 1 }}>
             <Text style={styles.title}>{displayedName}</Text>
-            <Pressable
-              style={styles.subscriptionButton}
-              onPress={() => navigation.navigate('Plan')}
-            >
-              <Ionicons name="ribbon-outline" size={16} color="#F97316" />
-              <Text style={styles.subtitle}>Standard</Text>
-              <Ionicons name="chevron-forward" size={14} color="#000000ff" style={{ marginLeft: 8 }} />
-            </Pressable>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Pressable
+                style={styles.subscriptionButton}
+                onPress={() => navigation.navigate('Plan')}
+              >
+                <Ionicons name="ribbon-outline" size={16} color="#F97316" />
+                <Text style={styles.subtitle}>Standard</Text>
+                <Ionicons name="chevron-forward" size={14} color="#000000ff" style={{ marginLeft: 8 }} />
+              </Pressable>
+
+              {getAIStatus().isReady && (
+                <View style={styles.aiBadge}>
+                  <Ionicons name="sparkles" size={12} color="#fff" />
+                  <Text style={styles.aiBadgeText}>IA Avancée</Text>
+                </View>
+              )}
+            </View>
           </View>
           <View style={styles.avatar}>
             <Ionicons name="person-circle-outline" size={34} color="#6B7280" />
@@ -2356,6 +2365,20 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '500',
     color: '#F97316',
+  },
+  aiBadge: {
+    backgroundColor: '#0D9488',
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 12,
+    gap: 4,
+  },
+  aiBadgeText: {
+    color: '#fff',
+    fontSize: 10,
+    fontWeight: '800',
   },
 
 });

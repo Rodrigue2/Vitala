@@ -36,11 +36,17 @@ export const AIChatBottomSheet: React.FC<AIChatBottomSheetProps> = ({ visible, o
 
     // Use the existing hooks for chat logic
     const { messages, sendMessage, isLoading, error } = useOllamaChat();
-    const { isAIReady } = useAI();
+    const { isAIReady, consumePreFilledMessage } = useAI();
 
     // Effect to handle animation when visible changes
     useEffect(() => {
         if (visible) {
+            // Check for pre-filled message from notification
+            const preFill = consumePreFilledMessage();
+            if (preFill) {
+                setInputText(preFill);
+            }
+
             Animated.spring(slideAnim, {
                 toValue: 0,
                 useNativeDriver: true,
