@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, StyleSheet, ScrollView, Pressable } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Pressable, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
@@ -19,10 +19,10 @@ export default function AntecedentScreen() {
 
         <Text style={styles.sectionTitle}>Mon dossier</Text>
         <View style={styles.listContainer}>
-          {[{id:1, nom:'Allergie: Pénicilline', detail:'Éruption cutanée'}, {id:2, nom:'Chirurgie: Appendicectomie', detail:'2018'}, {id:3, nom:'Antécédent familial: Diabète', detail:'Mère'}].map(item => (
+          {[{ id: 1, nom: 'Allergie: Pénicilline', detail: 'Éruption cutanée' }, { id: 2, nom: 'Chirurgie: Appendicectomie', detail: '2018' }, { id: 3, nom: 'Antécédent familial: Diabète', detail: 'Mère' }].map(item => (
             <Pressable key={item.id} style={styles.listItem}>
               <Ionicons name="clipboard-outline" size={24} color="#6366F1" style={{ marginRight: 12 }} />
-              <View style={{ flex:1 }}>
+              <View style={{ flex: 1 }}>
                 <Text style={styles.itemTitle}>{item.nom}</Text>
                 <Text style={styles.itemSub}>{item.detail}</Text>
               </View>
@@ -43,7 +43,30 @@ const styles = StyleSheet.create({
   subtitle: { fontSize: 14, color: '#6B7280', marginTop: 4, marginBottom: 16 },
   sectionTitle: { fontSize: 18, fontWeight: 'bold', color: '#111', marginBottom: 12, marginTop: 8 },
   listContainer: { backgroundColor: '#F9FAFB', borderRadius: 16, paddingVertical: 10, paddingHorizontal: 12 },
-  listItem: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#FFF', borderRadius: 12, padding: 12, marginBottom: 10, elevation: 1, shadowColor: '#000', shadowOpacity: 0.03, shadowRadius: 3, shadowOffset: { width: 0, height: 1 }, borderWidth: 1, borderColor: '#E5E7EB' },
+  listItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFF',
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 10,
+    ...Platform.select({
+      ios: {
+        shadowColor: '#000',
+        shadowOpacity: 0.03,
+        shadowRadius: 3,
+        shadowOffset: { width: 0, height: 1 },
+      },
+      android: {
+        elevation: 1,
+      },
+      web: {
+        boxShadow: '0 1px 3px rgba(0, 0, 0, 0.03)',
+      }
+    }),
+    borderWidth: 1,
+    borderColor: '#E5E7EB'
+  },
   itemTitle: { fontSize: 16, fontWeight: '600', color: '#111' },
   itemSub: { fontSize: 13, color: '#6B7280' },
 });

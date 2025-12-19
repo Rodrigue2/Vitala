@@ -60,14 +60,14 @@ const ConversationScreen = ({ navigation }: Props) => {
       const loop = () => {
         if (!mounted) return;
         Animated.sequence([
-          Animated.timing(typingAnimation, { toValue: 1.25, duration: 600, useNativeDriver: true }),
-          Animated.timing(typingAnimation, { toValue: 1, duration: 600, useNativeDriver: true }),
+          Animated.timing(typingAnimation, { toValue: 1.25, duration: 600, useNativeDriver: Platform.OS !== 'web' }),
+          Animated.timing(typingAnimation, { toValue: 1, duration: 600, useNativeDriver: Platform.OS !== 'web' }),
         ]).start(() => loop());
       };
       loop();
     } else {
       // reset to default scale
-      Animated.timing(typingAnimation, { toValue: 1, duration: 200, useNativeDriver: true }).start();
+      Animated.timing(typingAnimation, { toValue: 1, duration: 200, useNativeDriver: Platform.OS !== 'web' }).start();
     }
     return () => { mounted = false; };
   }, [isTyping, typingAnimation]);
@@ -250,7 +250,7 @@ Comment puis-je vous aider ?`, true);
       id: `${i}-${m.timestamp}`,
       text: m.content,
       isAI: m.role === 'assistant',
-      timestamp: new Date(m.timestamp)
+      timestamp: new Date(m.timestamp || Date.now())
     }));
     setMessages(uiMessages);
   }, [serviceMessages]);
@@ -275,27 +275,27 @@ Comment puis-je vous aider ?`, true);
         message.isAI ? styles.aiMessageBubble : styles.userMessageBubble,
         isTyping && message.text.includes('analyse votre message') && styles.typingBubble,
       ]}>
-        <Text style={[
-          styles.messageText,
-          message.isAI ? styles.aiMessageText : styles.userMessageText,
-          isTyping && message.text.includes('analyse votre message') && styles.typingText,
-        ]}>
-          {isTyping && message.text.includes('analyse votre message')
-            ? <Animated.View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                <Animated.View
-                  style={{
-                    width: 12,
-                    height: 12,
-                    borderRadius: 6,
-                    backgroundColor: '#8B5CF6',
-                    transform: [{ scale: typingAnimation }],
-                    marginRight: 8,
-                  }}
-                />
-                <Text style={{ color: '#374151' }}>Dr Esdras écrit...</Text>
-              </Animated.View>
-            : message.text}
-        </Text>
+        {isTyping && message.text.includes('analyse votre message')
+          ? <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+            <Animated.View
+              style={{
+                width: 12,
+                height: 12,
+                borderRadius: 6,
+                backgroundColor: '#8B5CF6',
+                transform: [{ scale: typingAnimation }],
+                marginRight: 8,
+              }}
+            />
+            <Text style={[styles.messageText, styles.typingText, { color: '#374151' }]}>Dr Esdras écrit...</Text>
+          </View>
+          : <Text style={[
+            styles.messageText,
+            message.isAI ? styles.aiMessageText : styles.userMessageText,
+          ]}>
+            {message.text}
+          </Text>
+        }
       </View>
     </View>
   );
@@ -386,11 +386,21 @@ const styles = StyleSheet.create({
     backgroundColor: 'white',
     borderBottomWidth: 1,
     borderBottomColor: '#e5e7eb',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.1,
-    shadowRadius: 3,
-    elevation: 2,
+    ...Platform.select({
+      ios: {
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 1 },
+        shadowOpacity: 0.1,
+        shadowRadius: 3,
+      },
+      android: {
+        elevation: 2,
+      },
+      default: {
+        // @ts-ignore
+        boxShadow: '0 1px 3px rgba(0, 0, 0, 0.1)',
+      }
+    })
   },
   backButton: {
     marginRight: 15,
@@ -436,11 +446,21 @@ const styles = StyleSheet.create({
   aiMessageBubble: {
     backgroundColor: '#FFFFFF',
     borderBottomLeftRadius: 8,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.1,
-    shadowRadius: 2,
-    elevation: 1,
+    ...Platform.select({
+      ios: {
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 1 },
+        shadowOpacity: 0.1,
+        shadowRadius: 2,
+      },
+      android: {
+        elevation: 1,
+      },
+      default: {
+        // @ts-ignore
+        boxShadow: '0 1px 2px rgba(0, 0, 0, 0.1)',
+      }
+    })
   },
   userMessageBubble: {
     backgroundColor: '#8B5CF6',

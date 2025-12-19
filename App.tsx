@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import { NavigationContainer, useNavigationContainerRef } from '@react-navigation/native';
-import { Animated, StyleSheet, View, Text } from 'react-native';
+import { Animated, StyleSheet, View, Text, Platform } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 
@@ -11,6 +11,7 @@ import { AIProvider } from './src/context/AIContext';
 import { AIChatFAB } from './src/components/AIChatFAB';
 import { AIChatBottomSheet } from './src/components/AIChatBottomSheet';
 import { initDatabase } from './src/services/database';
+import { ProactiveNotificationTrigger } from './src/components/ProactiveNotificationTrigger';
 
 import HomeScreen from './src/screens/HomeScreen';
 import PlanScreen from './src/screens/PlanScreen';
@@ -46,13 +47,14 @@ export default function App() {
   React.useEffect(() => {
     initDatabase(); // Initialize SQLite DB
     const timer = setTimeout(() => {
-      Animated.timing(splashOpacity, { toValue: 0, duration: 800, useNativeDriver: true }).start();
+      Animated.timing(splashOpacity, { toValue: 0, duration: 800, useNativeDriver: Platform.OS !== 'web' }).start();
     }, 1500); // Splash screen normal
     return () => clearTimeout(timer);
   }, []);
 
   return (
     <AIProvider>
+      <ProactiveNotificationTrigger />
       <NavigationContainer
         ref={navigationRef}
         onStateChange={() => {
@@ -84,27 +86,30 @@ export default function App() {
           <Stack.Screen name="Vaccin" component={VaccinScreen} options={{ title: 'Carnet de Vaccination' }} />
           <Stack.Screen name="Conversation" component={ConversationScreen} />
         </Stack.Navigator>
-
-        {/* Global Chat Floating Action Button - Hidden on Home and Conversation screen */}
-        {currentRouteName !== 'Home' && currentRouteName !== 'Conversation' && (
-          <AIChatFAB onPress={() => setIsChatVisible(true)} />
-        )}
-
-        {/* Global Chat Bottom Sheet */}
-        <AIChatBottomSheet
-          visible={isChatVisible}
-          onClose={() => setIsChatVisible(false)}
-        />
-
-        {/* Splash overlay */}
-        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFillObject, { opacity: splashOpacity }]}>
-          <LinearGradient colors={["#238f89ff", "#034b42ff"]} style={StyleSheet.absoluteFillObject} />
-          <View style={[StyleSheet.absoluteFillObject, styles.splashCenter]}>
-            <Text style={styles.splashText}>Medicare</Text>
-            <Text style={styles.splashSubtext}>Assistant médical IA embarqué</Text>
-          </View>
-        </Animated.View>
       </NavigationContainer>
+
+      {/* Global Chat Floating Action Button - Now allowed on Home for easier access */}
+      {currentRouteName !== 'Conversation' && (
+        <AIChatFAB
+          onPress={() => setIsChatVisible(true)}
+          isTabScreen={['Plan', 'Pharmacie', 'Wallet', 'Home'].includes(currentRouteName || '')}
+        />
+      )}
+
+      {/* Global Chat Bottom Sheet */}
+      <AIChatBottomSheet
+        visible={isChatVisible}
+        onClose={() => setIsChatVisible(false)}
+      />
+
+      {/* Splash overlay */}
+      <Animated.View style={[StyleSheet.absoluteFillObject, { opacity: splashOpacity, pointerEvents: 'none' }]}>
+        <LinearGradient colors={["#238f89ff", "#034b42ff"]} style={StyleSheet.absoluteFillObject} />
+        <View style={[StyleSheet.absoluteFillObject, styles.splashCenter]}>
+          <Text style={styles.splashText}>Medicare</Text>
+          <Text style={styles.splashSubtext}>Assistant médical IA embarqué</Text>
+        </View>
+      </Animated.View>
     </AIProvider>
   );
 }

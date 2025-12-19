@@ -10,6 +10,7 @@ import {
   TouchableOpacity,
   Animated,
   TextInput,
+  Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -600,12 +601,12 @@ const HomeScreen = ({ navigation }: Props) => {
         Animated.timing(breathingAnimation, {
           toValue: 1.2,
           duration: 2000,
-          useNativeDriver: false,
+          useNativeDriver: Platform.OS !== 'web',
         }),
         Animated.timing(breathingAnimation, {
           toValue: 1,
           duration: 2000,
-          useNativeDriver: false,
+          useNativeDriver: Platform.OS !== 'web',
         }),
       ]).start(() => breathingLoop());
     };
@@ -779,13 +780,23 @@ const HomeScreen = ({ navigation }: Props) => {
               marginBottom: 24,
               minHeight: 160,
               justifyContent: 'space-between',
-              shadowColor: '#134E4A',
-              shadowOffset: { width: 0, height: 8 },
-              shadowOpacity: 0.2,
-              shadowRadius: 16,
-              elevation: 8,
               position: 'relative',
-              overflow: 'hidden'
+              overflow: 'hidden',
+              ...Platform.select({
+                ios: {
+                  shadowColor: '#134E4A',
+                  shadowOffset: { width: 0, height: 8 },
+                  shadowOpacity: 0.2,
+                  shadowRadius: 16,
+                },
+                android: {
+                  elevation: 8,
+                },
+                default: {
+                  // @ts-ignore
+                  boxShadow: '0 8px 16px rgba(19, 78, 74, 0.2)'
+                }
+              })
             }}
           >
             {/* Background Decor */}
@@ -809,7 +820,7 @@ const HomeScreen = ({ navigation }: Props) => {
             {/* Balance */}
             <View>
               <Text style={{ color: '#fff', fontSize: 32, fontWeight: '800', letterSpacing: -1 }}>
-                1 800 <Text style={{ fontSize: 16, fontWeight: '600', color: '#CCFBF1' }}>XOF</Text>
+                <Text>1 800 </Text><Text style={{ fontSize: 16, fontWeight: '600', color: '#CCFBF1' }}>XOF</Text>
               </Text>
             </View>
 
@@ -996,12 +1007,11 @@ const HomeScreen = ({ navigation }: Props) => {
                       <>
                         <View style={styles.textInputContainer}>
                           <TextInput
-                            style={[styles.textInput, {
-                              // @ts-ignore - Style inline pour forcer la suppression du contour
-                              outline: 'none',
-                              border: 'none',
-                              boxShadow: 'none',
-                            }]}
+                            style={[styles.textInput, Platform.OS === 'web' && {
+                              // @ts-ignore
+                              outlineStyle: 'none',
+                              borderStyle: 'none',
+                            } as any]}
                             value={inputValue}
                             onChangeText={setInputValue}
                             placeholder="Tapez votre réponse..."
@@ -1433,10 +1443,10 @@ const HomeScreen = ({ navigation }: Props) => {
           {/* Jauge Visuelle */}
           <View style={{ marginTop: 8, marginBottom: 8 }}>
             <View style={{ flexDirection: 'row', height: 8, borderRadius: 4, overflow: 'hidden', width: '100%' }}>
-              <View style={{ flex: 18.5, backgroundColor: '#3B82F6', marginRight: 1 }} /> {/* Underweight */}
-              <View style={{ flex: 6.5, backgroundColor: '#10B981', marginRight: 1 }} />  {/* Normal (18.5-25) */}
-              <View style={{ flex: 5, backgroundColor: '#F59E0B', marginRight: 1 }} />    {/* Overweight (25-30) */}
-              <View style={{ flex: 10, backgroundColor: '#EF4444' }} />                   {/* Obese (30-40) */}
+              <View style={{ flex: 18.5, backgroundColor: '#3B82F6', marginRight: 1 }} />
+              <View style={{ flex: 6.5, backgroundColor: '#10B981', marginRight: 1 }} />
+              <View style={{ flex: 5, backgroundColor: '#F59E0B', marginRight: 1 }} />
+              <View style={{ flex: 10, backgroundColor: '#EF4444' }} />
             </View>
             {/* Curseur */}
             {imc > 0 && (
@@ -1687,11 +1697,20 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     padding: 20,
     marginBottom: 24,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.05,
-    shadowRadius: 12,
-    elevation: 3,
+    ...Platform.select({
+      ios: {
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.05,
+        shadowRadius: 12,
+      },
+      android: {
+        elevation: 3,
+      },
+      web: {
+        boxShadow: '0 4px 12px rgba(0, 0, 0, 0.05)',
+      }
+    }),
     borderWidth: 1,
     borderColor: '#F3F4F6',
   },
@@ -1968,26 +1987,9 @@ const styles = StyleSheet.create({
     fontSize: 16,
     color: '#374151',
     paddingVertical: 12,
+    // @ts-ignore
     outlineWidth: 0,
     borderWidth: 0,
-    // @ts-ignore - Propriétés web spécifiques pour supprimer TOUT contour de focus
-    outline: 'none !important',
-    border: 'none !important',
-    boxShadow: 'none',
-    WebkitAppearance: 'none',
-    MozAppearance: 'none',
-    appearance: 'none',
-    // Spécifiquement pour les états focus/active
-    '&:focus': {
-      outline: 'none !important',
-      border: 'none !important',
-      boxShadow: 'none',
-    },
-    '&:active': {
-      outline: 'none !important',
-      border: 'none !important',
-      boxShadow: 'none',
-    },
   },
   submitButton: {
     backgroundColor: '#3B82F6',
@@ -2195,11 +2197,20 @@ const styles = StyleSheet.create({
     backgroundColor: '#EA580C',
     borderColor: '#EA580C',
     borderWidth: 2,
-    shadowColor: '#EA580C',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.2,
-    shadowRadius: 3,
-    elevation: 3,
+    ...Platform.select({
+      ios: {
+        shadowColor: '#EA580C',
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.2,
+        shadowRadius: 3,
+      },
+      android: {
+        elevation: 3,
+      },
+      web: {
+        boxShadow: '0 2px 3px rgba(234, 88, 12, 0.2)',
+      }
+    }),
   },
   fertileDayText: {
     fontSize: 13,

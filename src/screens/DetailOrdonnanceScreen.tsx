@@ -160,6 +160,7 @@ const styles = StyleSheet.create({
     ...Platform.select({
       ios: { shadowColor: '#000', shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.08, shadowRadius: 12 },
       android: { elevation: 3 },
+      web: { boxShadow: '0 6px 12px rgba(0, 0, 0, 0.08)' },
     }),
     borderWidth: 1,
     borderColor: '#F3F4F6',

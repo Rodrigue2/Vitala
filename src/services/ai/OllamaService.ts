@@ -77,6 +77,8 @@ ACTIONS DISPONIBLES :
    Format JSON : { "tool": "sendPriceRequest", "args": { "target": "all_found" }, "response_text": "J'envoie la demande de prix..." }
 
 Si la demande n'est pas une action, réponds normalement en tant que Dr. Esdras.
+
+NOTE IMPORTANTE SUR LES NOTIFICATIONS : Lorsque l'utilisateur n'est pas dans l'écran de chat, tu as la capacité de lui envoyer des messages courts, des rappels ou des questions simples via une bulle de notification (FAB) sur son écran. N'hésite pas à être proactif si nécessaire.
 `;
     if (this.systemPrompt && !this.systemPrompt.includes('ACTIONS DISPONIBLES')) {
       this.systemPrompt += toolInstructions;
@@ -158,6 +160,8 @@ Si la demande n'est pas une action, réponds normalement en tant que Dr. Esdras.
       }
 
       const jr = await resp.json();
+      console.log('[Ollama] Response received:', JSON.stringify(jr).substring(0, 200));
+
       let assistantContent = '';
       if (jr?.message?.content) {
         assistantContent = jr.message.content;

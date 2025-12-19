@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, StyleSheet, ScrollView, Pressable, TextInput } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Pressable, TextInput, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
@@ -52,8 +52,8 @@ export default function GrossesseScreen() {
   };
 
   const now = new Date();
-  const upcomingAppointments = React.useMemo(() => appointments.filter(a => parseDateStr(a.date) >= now).sort((a,b) => +parseDateStr(a.date) - +parseDateStr(b.date)), [appointments]);
-  const pastAppointments = React.useMemo(() => appointments.filter(a => parseDateStr(a.date) < now).sort((a,b) => +parseDateStr(b.date) - +parseDateStr(a.date)), [appointments]);
+  const upcomingAppointments = React.useMemo(() => appointments.filter(a => parseDateStr(a.date) >= now).sort((a, b) => +parseDateStr(a.date) - +parseDateStr(b.date)), [appointments]);
+  const pastAppointments = React.useMemo(() => appointments.filter(a => parseDateStr(a.date) < now).sort((a, b) => +parseDateStr(b.date) - +parseDateStr(a.date)), [appointments]);
 
   return (
     <SafeAreaView style={styles.container}>
@@ -67,7 +67,7 @@ export default function GrossesseScreen() {
         <Text style={styles.subtitle}>Suivi quotidien, rendez-vous et conseils</Text>
 
         {/* Progression */}
-        <View style={styles.card}> 
+        <View style={styles.card}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
             <Text style={styles.cardTitle}>Progression</Text>
             <Text style={styles.cardMeta}>{Math.floor(pct * 100)}%</Text>
@@ -84,17 +84,17 @@ export default function GrossesseScreen() {
             <View style={styles.stepper}>
               <Text style={styles.stepperLabel}>Sem.</Text>
               <View style={styles.stepperControls}>
-                <Pressable onPress={() => setWeek((w) => Math.max(0, w - 1))} style={styles.stepBtn}><Ionicons name="remove" size={16} color="#111"/></Pressable>
+                <Pressable onPress={() => setWeek((w) => Math.max(0, w - 1))} style={styles.stepBtn}><Ionicons name="remove" size={16} color="#111" /></Pressable>
                 <Text style={styles.stepVal}>{week}</Text>
-                <Pressable onPress={() => setWeek((w) => Math.min(42, w + 1))} style={styles.stepBtn}><Ionicons name="add" size={16} color="#111"/></Pressable>
+                <Pressable onPress={() => setWeek((w) => Math.min(42, w + 1))} style={styles.stepBtn}><Ionicons name="add" size={16} color="#111" /></Pressable>
               </View>
             </View>
             <View style={styles.stepper}>
               <Text style={styles.stepperLabel}>Jours</Text>
               <View style={styles.stepperControls}>
-                <Pressable onPress={() => setDay((d) => (d - 1 + 7) % 7)} style={styles.stepBtn}><Ionicons name="remove" size={16} color="#111"/></Pressable>
+                <Pressable onPress={() => setDay((d) => (d - 1 + 7) % 7)} style={styles.stepBtn}><Ionicons name="remove" size={16} color="#111" /></Pressable>
                 <Text style={styles.stepVal}>{day}</Text>
-                <Pressable onPress={() => setDay((d) => (d + 1) % 7)} style={styles.stepBtn}><Ionicons name="add" size={16} color="#111"/></Pressable>
+                <Pressable onPress={() => setDay((d) => (d + 1) % 7)} style={styles.stepBtn}><Ionicons name="add" size={16} color="#111" /></Pressable>
               </View>
             </View>
           </View>
@@ -122,8 +122,8 @@ export default function GrossesseScreen() {
         <View style={styles.weightCard}>
           <Text style={styles.weightValue}>{weight.toFixed(1)} kg</Text>
           <View style={styles.stepperControls}>
-            <Pressable onPress={() => setWeight((v) => Math.max(30, +(v - 0.5).toFixed(1)))} style={styles.stepBtn}><Ionicons name="remove" size={16} color="#111"/></Pressable>
-            <Pressable onPress={() => setWeight((v) => Math.min(200, +(v + 0.5).toFixed(1)))} style={styles.stepBtn}><Ionicons name="add" size={16} color="#111"/></Pressable>
+            <Pressable onPress={() => setWeight((v) => Math.max(30, +(v - 0.5).toFixed(1)))} style={styles.stepBtn}><Ionicons name="remove" size={16} color="#111" /></Pressable>
+            <Pressable onPress={() => setWeight((v) => Math.min(200, +(v + 0.5).toFixed(1)))} style={styles.stepBtn}><Ionicons name="add" size={16} color="#111" /></Pressable>
           </View>
         </View>
 
@@ -203,10 +203,54 @@ const styles = StyleSheet.create({
   subtitle: { fontSize: 14, color: '#6B7280', marginTop: 4, marginBottom: 16 },
   sectionTitle: { fontSize: 18, fontWeight: 'bold', color: '#111', marginBottom: 12, marginTop: 8 },
   listContainer: { backgroundColor: '#F9FAFB', borderRadius: 16, paddingVertical: 10, paddingHorizontal: 12 },
-  listItem: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#FFF', borderRadius: 12, padding: 12, marginBottom: 10, elevation: 1, shadowColor: '#000', shadowOpacity: 0.03, shadowRadius: 3, shadowOffset: { width: 0, height: 1 }, borderWidth: 1, borderColor: '#E5E7EB' },
+  listItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFF',
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 10,
+    ...Platform.select({
+      ios: {
+        shadowColor: '#000',
+        shadowOpacity: 0.03,
+        shadowRadius: 3,
+        shadowOffset: { width: 0, height: 1 },
+      },
+      android: {
+        elevation: 1,
+      },
+      web: {
+        boxShadow: '0 1px 3px rgba(0, 0, 0, 0.03)',
+      }
+    }),
+    borderWidth: 1,
+    borderColor: '#E5E7EB'
+  },
   itemTitle: { fontSize: 16, fontWeight: '600', color: '#111' },
   itemSub: { fontSize: 13, color: '#6B7280' },
-  card: { backgroundColor: '#FFFFFF', borderRadius: 16, padding: 16, borderWidth: 1, borderColor: '#EEF2F7', marginBottom: 12, shadowColor: '#000', shadowOpacity: 0.03, shadowRadius: 6, shadowOffset: { width: 0, height: 2 } },
+  card: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: '#EEF2F7',
+    marginBottom: 12,
+    ...Platform.select({
+      ios: {
+        shadowColor: '#000',
+        shadowOpacity: 0.03,
+        shadowRadius: 6,
+        shadowOffset: { width: 0, height: 2 },
+      },
+      android: {
+        elevation: 1,
+      },
+      web: {
+        boxShadow: '0 2px 6px rgba(0, 0, 0, 0.03)',
+      }
+    }),
+  },
   cardTitle: { fontSize: 16, fontWeight: '800', color: '#0B2221' },
   cardMeta: { fontSize: 14, color: '#6B7280', fontWeight: '700' },
   bigWeek: { fontSize: 22, fontWeight: '900', color: '#111827', marginTop: 6 },

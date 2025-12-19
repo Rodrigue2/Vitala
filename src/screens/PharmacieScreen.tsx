@@ -25,6 +25,24 @@ const etatLabel = {
 
 export type Etat = keyof typeof etatColor;
 
+const communeColors: Record<string, string> = {
+  'Cocody': '#0D9488', // Teal
+  'Yopougon': '#EA580C', // Orange
+  'Marcory': '#2563EB', // Blue
+  'Koumassi': '#7C3AED', // Purple
+  'Plateau': '#059669', // Emerald
+  'Adjamé': '#DC2626', // Red
+  'Abobo': '#4F46E5', // Indigo
+  'Bouaké': '#DB2777', // Pink
+  'Yamoussoukro': '#D97706', // Amber
+  'San Pedro': '#0891B2', // Cyan
+  'Man': '#65A30D', // Lime
+};
+
+const getCommuneColor = (commune: string) => {
+  return communeColors[commune] || '#6B7280'; // Default gray if not found
+};
+
 const DerniereOrdonnance = ({ ordonnance, onPress }: { ordonnance: any; onPress: () => void }) => {
   return (
     <Pressable style={styles.ordCard} onPress={onPress}>
@@ -237,7 +255,7 @@ const PharmacieScreen = ({ navigation }: Props) => {
                     <Ionicons
                       name="medkit-outline"
                       size={28}
-                      color={'#3B82F6'}
+                      color={getCommuneColor(pharma.commune)}
                       style={{ marginRight: 12 }}
                     />
                     <View style={{ flex: 1 }}>

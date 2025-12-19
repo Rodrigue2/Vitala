@@ -9,6 +9,7 @@ import {
   Pressable,
   TouchableOpacity,
   Modal,
+  Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -120,10 +121,10 @@ const VaccinScreen = ({ navigation }: Props) => {
 
   // Vaccins en attente (à faire)
   const upcomingVaccines = vaccineRecords.filter(v => !v.isComplete && v.nextDose && v.nextDose > new Date());
-  
+
   // Vaccins en retard
   const overdueVaccines = vaccineRecords.filter(v => !v.isComplete && v.nextDose && v.nextDose < new Date());
-  
+
   // Vaccins complétés
   const completedVaccines = vaccineRecords.filter(v => v.isComplete);
 
@@ -156,7 +157,7 @@ const VaccinScreen = ({ navigation }: Props) => {
   const getDaysUntil = (date: Date) => {
     const diffTime = date.getTime() - new Date().getTime();
     const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-    
+
     if (diffDays < 0) {
       return `En retard de ${Math.abs(diffDays)} jour${Math.abs(diffDays) > 1 ? 's' : ''}`;
     } else if (diffDays === 0) {
@@ -176,10 +177,10 @@ const VaccinScreen = ({ navigation }: Props) => {
     >
       <View style={styles.vaccineHeader}>
         <View style={styles.vaccineIconContainer}>
-          <Ionicons 
-            name="medical-outline" 
-            size={24} 
-            color={getImportanceColor(vaccine.importance)} 
+          <Ionicons
+            name="medical-outline"
+            size={24}
+            color={getImportanceColor(vaccine.importance)}
           />
         </View>
         <View style={styles.vaccineInfo}>
@@ -214,7 +215,7 @@ const VaccinScreen = ({ navigation }: Props) => {
           )}
         </View>
       </View>
-      
+
       <View style={styles.vaccineProgress}>
         <Text style={styles.doseCount}>
           {vaccine.doses.filter(d => d.isCompleted).length} dose{vaccine.doses.filter(d => d.isCompleted).length > 1 ? 's' : ''} reçue{vaccine.doses.filter(d => d.isCompleted).length > 1 ? 's' : ''}
@@ -262,7 +263,7 @@ const VaccinScreen = ({ navigation }: Props) => {
     <SafeAreaView style={styles.container}>
       {/* Header */}
       <View style={styles.header}>
-        <Pressable 
+        <Pressable
           onPress={() => navigation.goBack()}
           style={styles.backButton}
         >
@@ -272,7 +273,7 @@ const VaccinScreen = ({ navigation }: Props) => {
           <Text style={styles.title}>Carnet de Vaccination</Text>
           <Text style={styles.subtitle}>Suivi de vos vaccinations</Text>
         </View>
-        <Pressable 
+        <Pressable
           style={styles.addButton}
           onPress={() => setShowAddModal(true)}
         >
@@ -290,7 +291,7 @@ const VaccinScreen = ({ navigation }: Props) => {
           <Text style={styles.statNumber}>{completedVaccines.length}</Text>
           <Text style={styles.statLabel}>Complets</Text>
         </LinearGradient>
-        
+
         <LinearGradient
           colors={['#F59E0B', '#D97706']}
           style={styles.statCard}
@@ -299,7 +300,7 @@ const VaccinScreen = ({ navigation }: Props) => {
           <Text style={styles.statNumber}>{upcomingVaccines.length}</Text>
           <Text style={styles.statLabel}>À venir</Text>
         </LinearGradient>
-        
+
         <LinearGradient
           colors={['#EF4444', '#DC2626']}
           style={styles.statCard}
@@ -339,7 +340,7 @@ const VaccinScreen = ({ navigation }: Props) => {
       </View>
 
       {/* Content */}
-      <ScrollView 
+      <ScrollView
         style={styles.content}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{ paddingBottom: 100 }}
@@ -348,7 +349,7 @@ const VaccinScreen = ({ navigation }: Props) => {
       </ScrollView>
 
       {/* Floating Action Button */}
-      <Pressable 
+      <Pressable
         style={styles.fab}
         onPress={() => setShowAddModal(true)}
       >
@@ -382,10 +383,10 @@ const VaccinScreen = ({ navigation }: Props) => {
                   styles.vaccineDetailIcon,
                   { backgroundColor: getImportanceColor(selectedVaccine.importance) + '20' }
                 ]}>
-                  <Ionicons 
-                    name="medical" 
-                    size={40} 
-                    color={getImportanceColor(selectedVaccine.importance)} 
+                  <Ionicons
+                    name="medical"
+                    size={40}
+                    color={getImportanceColor(selectedVaccine.importance)}
                   />
                 </View>
                 <Text style={styles.vaccineDetailName}>{selectedVaccine.name}</Text>
@@ -402,10 +403,10 @@ const VaccinScreen = ({ navigation }: Props) => {
                         <Text style={styles.doseNumberText}>Dose {index + 1}</Text>
                       </View>
                       <View style={styles.doseStatus}>
-                        <Ionicons 
-                          name={dose.isCompleted ? "checkmark-circle" : "time"} 
-                          size={20} 
-                          color={dose.isCompleted ? "#10B981" : "#F59E0B"} 
+                        <Ionicons
+                          name={dose.isCompleted ? "checkmark-circle" : "time"}
+                          size={20}
+                          color={dose.isCompleted ? "#10B981" : "#F59E0B"}
                         />
                         <Text style={[
                           styles.doseStatusText,
@@ -415,7 +416,7 @@ const VaccinScreen = ({ navigation }: Props) => {
                         </Text>
                       </View>
                     </View>
-                    
+
                     {dose.isCompleted && (
                       <View style={styles.doseDetails}>
                         <View style={styles.doseDetailRow}>
@@ -468,10 +469,10 @@ const VaccinScreen = ({ navigation }: Props) => {
                     { borderLeftColor: selectedVaccine.nextDose < new Date() ? '#EF4444' : '#039790' }
                   ]}>
                     <View style={styles.nextDoseHeader}>
-                      <Ionicons 
-                        name={selectedVaccine.nextDose < new Date() ? "alert-circle" : "calendar"} 
-                        size={24} 
-                        color={selectedVaccine.nextDose < new Date() ? '#EF4444' : '#039790'} 
+                      <Ionicons
+                        name={selectedVaccine.nextDose < new Date() ? "alert-circle" : "calendar"}
+                        size={24}
+                        color={selectedVaccine.nextDose < new Date() ? '#EF4444' : '#039790'}
                       />
                       <Text style={[
                         styles.nextDoseDate,
@@ -505,7 +506,7 @@ const VaccinScreen = ({ navigation }: Props) => {
             <Text style={styles.modalTitle}>Ajouter un vaccin</Text>
             <View style={{ width: 24 }} />
           </View>
-          
+
           <View style={styles.addVaccineContent}>
             <View style={styles.comingSoonCard}>
               <Ionicons name="construct-outline" size={64} color="#039790" />
@@ -514,7 +515,7 @@ const VaccinScreen = ({ navigation }: Props) => {
                 La possibilité d'ajouter de nouveaux vaccins sera bientôt disponible.
                 En attendant, vous pouvez consulter l'historique de vos vaccinations existantes.
               </Text>
-              <Pressable 
+              <Pressable
                 style={styles.comingSoonButton}
                 onPress={() => setShowAddModal(false)}
               >
@@ -729,11 +730,20 @@ const styles = StyleSheet.create({
     width: 64,
     height: 64,
     borderRadius: 32,
-    elevation: 8,
-    shadowColor: '#039790',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
+    ...Platform.select({
+      ios: {
+        shadowColor: '#039790',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.3,
+        shadowRadius: 8,
+      },
+      android: {
+        elevation: 8,
+      },
+      web: {
+        boxShadow: '0 4px 8px rgba(3, 151, 144, 0.3)',
+      }
+    }),
   },
   fabGradient: {
     width: '100%',

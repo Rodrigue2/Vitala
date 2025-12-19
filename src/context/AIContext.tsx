@@ -7,8 +7,11 @@ interface AIContextType {
   aiService: MedicalAIService | null;
   isAIReady: boolean;
   isAIInitialized: boolean;
+  activeNotification: string | null;
   setAIService: (service: MedicalAIService, ready: boolean) => void;
   getAIStatus: () => AIStatus;
+  setNotification: (text: string, duration?: number) => void;
+  clearNotification: () => void;
 }
 
 interface AIStatus {
@@ -24,12 +27,14 @@ export const AIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [aiService, setAIServiceState] = useState<MedicalAIService | null>(null);
   const [isAIReady, setIsAIReady] = useState(false);
   const [isAIInitialized, setIsAIInitialized] = useState(false);
+  const [activeNotification, setActiveNotification] = useState<string | null>(null);
+  const [notificationTimer, setNotificationTimer] = useState<NodeJS.Timeout | null>(null);
 
   const setAIService = (service: MedicalAIService, ready: boolean) => {
     setAIServiceState(service);
     setIsAIReady(ready);
     setIsAIInitialized(true);
-    
+
     console.log(`✅ AI Context mis à jour - Service: ${!!service}, Ready: ${ready}`);
   };
 
@@ -42,13 +47,41 @@ export const AIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
     };
   };
 
+  const setNotification = (text: string, duration: number = 5000) => {
+    // Clear existing timer if any
+    if (notificationTimer) {
+      clearTimeout(notificationTimer);
+    }
+
+    setActiveNotification(text);
+
+    // Auto-clear notification after duration
+    const timer = setTimeout(() => {
+      setActiveNotification(null);
+      setNotificationTimer(null);
+    }, duration);
+
+    setNotificationTimer(timer);
+  };
+
+  const clearNotification = () => {
+    if (notificationTimer) {
+      clearTimeout(notificationTimer);
+      setNotificationTimer(null);
+    }
+    setActiveNotification(null);
+  };
+
   return (
     <AIContext.Provider value={{
       aiService,
       isAIReady,
       isAIInitialized,
+      activeNotification,
       setAIService,
-      getAIStatus
+      getAIStatus,
+      setNotification,
+      clearNotification
     }}>
       {children}
     </AIContext.Provider>

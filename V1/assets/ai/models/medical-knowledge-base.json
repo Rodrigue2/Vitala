@@ -1,0 +1,68 @@
+{
+  "medical_knowledge_base": {
+    "symptoms_database": {
+      "urgences_feminines": [
+        "saignements abondants",
+        "contractions avant terme", 
+        "douleurs pelviennes sévères",
+        "fièvre élevée enceinte",
+        "perte des eaux",
+        "absence de mouvements fœtaux"
+      ],
+      "symptomes_courants": [
+        "nausées matinales",
+        "fatigue grossesse",
+        "douleurs menstruelles", 
+        "troubles du cycle",
+        "bouffées de chaleur",
+        "syndrome prémenstruel"
+      ],
+      "alertes_grossesse": [
+        "contractions régulières",
+        "saignements inhabituels",
+        "maux de tête persistants",
+        "vision floue",
+        "œdème important"
+      ]
+    },
+    "medical_advice": {
+      "consultation_urgente": [
+        "Consultez immédiatement aux urgences",
+        "Appelez votre médecin sans délai", 
+        "Rendez-vous à la maternité",
+        "Contactez le SAMU si nécessaire"
+      ],
+      "consultation_rapide": [
+        "Prenez rendez-vous dans les 24-48h",
+        "Consultez votre gynécologue",
+        "Parlez-en lors de votre prochain suivi"
+      ],
+      "auto_soins": [
+        "Surveillez l'évolution des symptômes",
+        "Appliquez des mesures de confort",
+        "Maintenez une bonne hydratation",
+        "Reposez-vous suffisamment"
+      ]
+    },
+    "pregnancy_tracking": {
+      "trimester_1": {
+        "weeks": "1-12",
+        "key_symptoms": ["nausées", "fatigue", "sensibilité seins"],
+        "important_exams": ["échographie datation", "bilan sanguin"],
+        "advice": "Période critique de formation des organes"
+      },
+      "trimester_2": {
+        "weeks": "13-26", 
+        "key_symptoms": ["mouvements bébé", "prise de poids"],
+        "important_exams": ["échographie morphologique", "dépistage diabète"],
+        "advice": "Période la plus confortable généralement"
+      },
+      "trimester_3": {
+        "weeks": "27-40",
+        "key_symptoms": ["essoufflement", "contractions Braxton"],
+        "important_exams": ["surveillance croissance", "préparation accouchement"],
+        "advice": "Préparation à l'accouchement"
+      }
+    }
+  }
+}

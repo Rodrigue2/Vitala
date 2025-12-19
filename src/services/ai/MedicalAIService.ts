@@ -28,15 +28,16 @@ export class MedicalAIService {
   private hf: HfInference;
   private openai: OpenAI;
   private isInitialized = false;
+  private isModelLoaded = false;
   private modelManager: AIModelManager;
 
   constructor() {
     // Initialize model manager with embedded assets
     this.modelManager = new AIModelManager();
-    
+
     // Initialize Hugging Face
     this.hf = new HfInference(process.env.HUGGINGFACE_API_KEY);
-    
+
     // Initialize OpenAI as fallback
     this.openai = new OpenAI({
       apiKey: process.env.OPENAI_API_KEY,
@@ -49,20 +50,20 @@ export class MedicalAIService {
   async initialize(): Promise<void> {
     try {
       console.log('🤖 Initialisation du service IA médical...');
-      
+
       // Initialiser les modèles embarqués
       const modelsReady = await this.modelManager.initializeEmbeddedModels();
       if (!modelsReady) {
         throw new Error('Impossible d\'initialiser les modèles embarqués');
       }
-      
+
       // Vérifier si les modèles sont prêts
       const modelStats = await this.modelManager.getModelsStats();
       console.log(`📊 ${modelStats.availableModels} modèles IA disponibles (${modelStats.totalSize}MB embarqués)`);
-      
+
       this.isInitialized = true;
       console.log('✅ Service IA médical initialisé avec succès');
-      
+
     } catch (error) {
       console.error('❌ Erreur initialisation IA:', error);
       this.isInitialized = false;
@@ -71,7 +72,7 @@ export class MedicalAIService {
   }
 
   /**
-   * Vérifie si le service est initialisé
+   * Vérifie si le service est initialisé et prêt
    */
   isReady(): boolean {
     return this.isInitialized;
@@ -104,12 +105,12 @@ export class MedicalAIService {
     try {
       // Utilisation d'un modèle médical spécialisé ou general
       const modelName = 'microsoft/DialoGPT-medium'; // Modèle conversationnel
-      
+
       console.log(`📥 Préchargement du modèle: ${modelName}`);
-      
+
       // Test du modèle avec une requête simple
       const testPrompt = "Bonjour, je suis un assistant médical. Comment puis-je vous aider ?";
-      
+
       const response = await this.hf.textGeneration({
         model: modelName,
         inputs: testPrompt,
@@ -129,7 +130,7 @@ export class MedicalAIService {
       }));
 
       console.log('✅ Modèle médical préchargé et mis en cache');
-      
+
     } catch (error) {
       console.error('❌ Erreur lors du préchargement:', error);
       throw error;
@@ -140,10 +141,10 @@ export class MedicalAIService {
    * Analyse une question/symptôme médical avec IA
    */
   async analyzeMedicalQuery(
-    userMessage: string, 
+    userMessage: string,
     context: MedicalContext = {}
   ): Promise<AIResponse> {
-    
+
     if (!this.isModelLoaded) {
       return this.getFallbackResponse(userMessage);
     }
@@ -151,13 +152,13 @@ export class MedicalAIService {
     try {
       // Construction du prompt médical contextualisé
       const medicalPrompt = this.buildMedicalPrompt(userMessage, context);
-      
+
       // Détection d'urgence d'abord
       const urgencyLevel = await this.detectUrgency(userMessage);
-      
+
       // Génération de la réponse avec IA
       const aiResponse = await this.generateMedicalResponse(medicalPrompt, context);
-      
+
       // Analyse et structuration de la réponse
       return {
         message: aiResponse.text,
@@ -165,8 +166,8 @@ export class MedicalAIService {
         urgencyDetected: urgencyLevel === 'high' || urgencyLevel === 'emergency',
         recommendedAction: this.getRecommendedAction(urgencyLevel, context),
         followUpQuestions: await this.generateFollowUpQuestions(userMessage, context),
-        riskLevel: urgencyLevel === 'emergency' ? 'high' : 
-                  urgencyLevel === 'high' ? 'medium' : 'low'
+        riskLevel: urgencyLevel === 'emergency' ? 'high' :
+          urgencyLevel === 'high' ? 'medium' : 'low'
       };
 
     } catch (error) {
@@ -195,7 +196,8 @@ export class MedicalAIService {
       prompt += `Antécédents: ${context.medicalHistory.join(', ')}. `;
     }
 
-    prompt += `\n\nPatient: "${userMessage}"\n\n`;
+    prompt += `\n\nTu as également la capacité d'envoyer des notifications courtes ou des questions simples via une bulle flottante quand l'utilisateur ne consulte pas le chat. N'hésite pas à être proactif.\n\n`;
+    prompt += `Patient: "${userMessage}"\n\n`;
     prompt += `Dr Esdras: Commence ta réponse par une phrase du type "D’après mes connaissances médicales..." ou "Je vais analyser vos symptômes...". Réponds de manière nuancée, empathique et professionnelle. Si c'est urgent, recommande une consultation immédiate. Propose si possible une question de suivi ou une suggestion. Limite ta réponse à 100 mots maximum.`;
 
     return prompt;
@@ -205,10 +207,10 @@ export class MedicalAIService {
    * Génère une réponse médicale avec IA
    */
   private async generateMedicalResponse(
-    prompt: string, 
+    prompt: string,
     context: MedicalContext
   ): Promise<{ text: string; confidence: number }> {
-    
+
     try {
       // Essayer Hugging Face d'abord
       const response = await this.hf.textGeneration({
@@ -226,7 +228,7 @@ export class MedicalAIService {
       // Extraire la réponse du Dr Esdras
       const fullText = response.generated_text || '';
       const drResponse = this.extractDoctorResponse(fullText);
-      
+
       return {
         text: drResponse || this.getDefaultResponse(context),
         confidence: 0.8
@@ -234,18 +236,18 @@ export class MedicalAIService {
 
     } catch (error) {
       console.warn('⚠️ Hugging Face error, trying OpenAI fallback:', error);
-      
+
       // Fallback OpenAI
       try {
         const completion = await this.openai.chat.completions.create({
           model: "gpt-3.5-turbo",
           messages: [
             {
-              role: "system", 
+              role: "system",
               content: "Tu es Dr Esdras, un assistant médical IA professionnel et bienveillant. Réponds en français."
             },
             {
-              role: "user", 
+              role: "user",
               content: prompt
             }
           ],
@@ -273,7 +275,7 @@ export class MedicalAIService {
     if (drEsdrasMatch) {
       return drEsdrasMatch[1].trim();
     }
-    
+
     // Si pas de match, prendre la dernière partie après les ":"
     const lastColonMatch = fullText.split(':').pop();
     return lastColonMatch?.trim() || '';
@@ -284,30 +286,30 @@ export class MedicalAIService {
    */
   private async detectUrgency(message: string): Promise<'low' | 'medium' | 'high' | 'emergency'> {
     const emergencyKeywords = [
-      'douleur thoracique', 'difficulté respirer', 'perte conscience', 
+      'douleur thoracique', 'difficulté respirer', 'perte conscience',
       'hémorragie', 'accident', 'urgence', 'ça va très mal',
       'douleur intense', 'ne peut plus bouger', 'évanouissement'
     ];
-    
+
     const highKeywords = [
-      'fièvre élevée', 'vomissements', 'douleur forte', 
+      'fièvre élevée', 'vomissements', 'douleur forte',
       'saignement', 'malaise', 'vertiges importants'
     ];
-    
+
     const messageLower = message.toLowerCase();
-    
+
     if (emergencyKeywords.some(keyword => messageLower.includes(keyword))) {
       return 'emergency';
     }
-    
+
     if (highKeywords.some(keyword => messageLower.includes(keyword))) {
       return 'high';
     }
-    
+
     if (messageLower.includes('douleur') || messageLower.includes('mal')) {
       return 'medium';
     }
-    
+
     return 'low';
   }
 
@@ -315,28 +317,28 @@ export class MedicalAIService {
    * Génère des questions de suivi pertinentes
    */
   private async generateFollowUpQuestions(
-    userMessage: string, 
+    userMessage: string,
     context: MedicalContext
   ): Promise<string[]> {
-    
+
     const questions: string[] = [];
-    
+
     if (userMessage.toLowerCase().includes('douleur')) {
       questions.push('Sur une échelle de 1 à 10, comment évaluez-vous votre douleur ?');
       questions.push('Depuis quand avez-vous cette douleur ?');
       questions.push('La douleur est-elle constante ou par épisodes ?');
     }
-    
+
     if (userMessage.toLowerCase().includes('fièvre')) {
       questions.push('Avez-vous pris votre température ?');
       questions.push('Avez-vous d\'autres symptômes associés ?');
     }
-    
+
     if (context.gender === 'Femme' && userMessage.toLowerCase().includes('ventre')) {
       questions.push('Où êtes-vous dans votre cycle menstruel ?');
       questions.push('Avez-vous des nausées ?');
     }
-    
+
     return questions.slice(0, 3); // Maximum 3 questions
   }
 
@@ -370,8 +372,8 @@ export class MedicalAIService {
     return {
       message: this.getDefaultResponse({}),
       confidence: 0.3,
-      urgencyDetected: userMessage.toLowerCase().includes('urgence') || 
-                      userMessage.toLowerCase().includes('urgent'),
+      urgencyDetected: userMessage.toLowerCase().includes('urgence') ||
+        userMessage.toLowerCase().includes('urgent'),
       recommendedAction: 'CONSULTATION_PROGRAMMEE',
       followUpQuestions: [
         'Pouvez-vous décrire vos symptômes plus précisément ?',
@@ -382,18 +384,10 @@ export class MedicalAIService {
   }
 
   /**
-   * Vérifie si le service IA est opérationnel
-   */
-  isReady(): boolean {
-    return this.isModelLoaded;
-  }
-
-  /**
    * Nettoie le cache des modèles
    */
   async clearModelCache(): Promise<void> {
     await AsyncStorage.removeItem('medical_model_cache');
-    this.modelCache.clear();
     this.isModelLoaded = false;
   }
 }

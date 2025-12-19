@@ -244,11 +244,21 @@ const styles = StyleSheet.create({
         borderTopLeftRadius: 24,
         borderTopRightRadius: 24,
         height: '75%', // Occupies 75% of screen
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: -2 },
-        shadowOpacity: 0.2,
-        shadowRadius: 8,
-        elevation: 10,
+        ...Platform.select({
+            ios: {
+                shadowColor: '#000',
+                shadowOffset: { width: 0, height: -2 },
+                shadowOpacity: 0.2,
+                shadowRadius: 8,
+            },
+            android: {
+                elevation: 10,
+            },
+            default: {
+                // @ts-ignore
+                boxShadow: '0 -2px 8px rgba(0, 0, 0, 0.2)',
+            }
+        }),
     },
     header: {
         alignItems: 'center',

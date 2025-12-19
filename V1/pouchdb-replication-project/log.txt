@@ -1,0 +1,38 @@
+[Thu, 20 Nov 2025 08:39:55 GMT] [info] [<0.000.0>] pouchdb-server has started on http://127.0.0.1:5984/
+[Thu, 20 Nov 2025 08:39:55 GMT] [info] [<0.000.0>] navigate to http://127.0.0.1:5984/_utils for the Fauxton UI.
+[Thu, 20 Nov 2025 08:42:56 GMT] [info] [<0.000.0>] pouchdb-server has started on http://127.0.0.1:5984/
+[Thu, 20 Nov 2025 08:42:56 GMT] [info] [<0.000.0>] navigate to http://127.0.0.1:5984/_utils for the Fauxton UI.
+[Thu, 20 Nov 2025 08:43:25 GMT] [info] [<0.000.0>] 127.0.0.1 - - GET /_utils 301
+[Thu, 20 Nov 2025 08:43:25 GMT] [info] [<0.000.0>] 127.0.0.1 - - GET /_utils/ 200
+[Thu, 20 Nov 2025 08:43:26 GMT] [info] [<0.000.0>] 127.0.0.1 - - GET /.well-known/appspecific/com.chrome.devtools.json 404
+[Thu, 20 Nov 2025 08:43:26 GMT] [info] [<0.000.0>] 127.0.0.1 - - GET /_utils/dashboard.assets/css/styles-a9623008fc27e79da2388441deeacfab.css 200
+[Thu, 20 Nov 2025 08:43:26 GMT] [info] [<0.000.0>] 127.0.0.1 - - GET /_utils/dashboard.assets/js/bundle-34997e32896293a1fa5d71f79eb1b4f7.js 200
+[Thu, 20 Nov 2025 08:43:26 GMT] [info] [<0.000.0>] 127.0.0.1 - - GET /_session 200
+[Thu, 20 Nov 2025 08:43:26 GMT] [info] [<0.000.0>] 127.0.0.1 - - GET /_session 304
+[Thu, 20 Nov 2025 08:43:26 GMT] [info] [<0.000.0>] 127.0.0.1 - - GET / 200
+[Thu, 20 Nov 2025 08:43:26 GMT] [info] [<0.000.0>] 127.0.0.1 - - GET /_utils/dashboard.assets/img/pouchdb-site.png 200
+[Thu, 20 Nov 2025 08:43:26 GMT] [info] [<0.000.0>] 127.0.0.1 - - GET /_utils/dashboard.assets/fonts/fauxtonicon5.woff 200
+[Thu, 20 Nov 2025 08:43:26 GMT] [info] [<0.000.0>] 127.0.0.1 - - GET /_all_dbs?_=1763628206411 200
+[Thu, 20 Nov 2025 08:43:26 GMT] [info] [<0.000.0>] 127.0.0.1 - - GET /_all_dbs?startkey=%22%22&endkey=%22%E9%A6%99%22&limit=30&_=1763628206412 200
+[Thu, 20 Nov 2025 08:43:26 GMT] [info] [<0.000.0>] 127.0.0.1 - - GET /_replicator?_=1763628206413 200
+[Thu, 20 Nov 2025 08:43:27 GMT] [info] [<0.000.0>] 127.0.0.1 - - GET /_utils/dashboard.assets/fonts/fontawesome-webfont.woff 200
+[Thu, 20 Nov 2025 08:43:27 GMT] [info] [<0.000.0>] 127.0.0.1 - - GET /_users?_=1763628206414 200
+[Thu, 20 Nov 2025 08:43:27 GMT] [info] [<0.000.0>] 127.0.0.1 - - GET /_utils/dashboard.assets/img/pouchdb-favicon.png 200
+[Thu, 20 Nov 2025 08:43:34 GMT] [info] [<0.000.0>] 127.0.0.1 - - GET /_users/_all_docs?startkey=%22_design%2F%22&endkey=%22_design0%22&include_docs=true&limit=501 200
+[Thu, 20 Nov 2025 08:43:34 GMT] [info] [<0.000.0>] 127.0.0.1 - - GET /_users/_all_docs?limit=21&include_docs=true 200
+[Thu, 20 Nov 2025 08:43:34 GMT] [info] [<0.000.0>] 127.0.0.1 - - GET /_users/_all_docs?startkey=%22%22&endkey=%22%E9%A6%99%22&limit=30&_=1763628206415 200
+[Thu, 20 Nov 2025 08:43:44 GMT] [info] [<0.000.0>] 127.0.0.1 - - GET /_users/_design/_auth/_info 200
+[Thu, 20 Nov 2025 08:43:44 GMT] [info] [<0.000.0>] 127.0.0.1 - - GET /_users/_all_docs?startkey=%22%22&endkey=%22%E9%A6%99%22&limit=30&_=1763628206416 200
+[Thu, 20 Nov 2025 08:43:49 GMT] [info] [<0.000.0>] 127.0.0.1 - - GET /_users/_design/_auth/_info 304
+[Thu, 20 Nov 2025 08:43:49 GMT] [info] [<0.000.0>] 127.0.0.1 - - GET /_users/_all_docs?limit=21&include_docs=true 304
+[Thu, 20 Nov 2025 08:43:49 GMT] [info] [<0.000.0>] 127.0.0.1 - - GET /_users/_all_docs?startkey=%22%22&endkey=%22%E9%A6%99%22&limit=30&_=1763628206417 200
+[Thu, 20 Nov 2025 08:43:52 GMT] [info] [<0.000.0>] 127.0.0.1 - - GET /_all_dbs?_=1763628206418 200
+[Thu, 20 Nov 2025 08:43:52 GMT] [info] [<0.000.0>] 127.0.0.1 - - GET /_replicator?_=1763628206419 200
+[Thu, 20 Nov 2025 08:43:52 GMT] [info] [<0.000.0>] 127.0.0.1 - - GET /_users?_=1763628206420 200
+[Thu, 20 Nov 2025 08:43:54 GMT] [info] [<0.000.0>] 127.0.0.1 - - GET /_all_dbs?_=1763628206421 200
+[Thu, 20 Nov 2025 08:43:54 GMT] [info] [<0.000.0>] 127.0.0.1 - - GET /_replicator?_=1763628206422 200
+[Thu, 20 Nov 2025 08:43:54 GMT] [info] [<0.000.0>] 127.0.0.1 - - GET /_users?_=1763628206423 200
+[Thu, 20 Nov 2025 08:43:56 GMT] [info] [<0.000.0>] 127.0.0.1 - - GET /_active_tasks 200
+[Thu, 20 Nov 2025 08:44:06 GMT] [info] [<0.000.0>] 127.0.0.1 - - GET /_all_dbs?_=1763628206424 200
+[Thu, 20 Nov 2025 08:44:06 GMT] [info] [<0.000.0>] 127.0.0.1 - - GET /_replicator?_=1763628206425 200
+[Thu, 20 Nov 2025 08:44:06 GMT] [info] [<0.000.0>] 127.0.0.1 - - GET /_users?_=1763628206426 200

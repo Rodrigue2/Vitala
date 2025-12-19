@@ -39,3 +39,13 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# V1 subproject exclusions
+V1/node_modules/
+V1/.venv/
+V1/.expo/
+V1/assets/ia/model/
+V1/pouchdb-replication-project/node_modules/
+V1/pouchdb-replication-project/pouchdb-server/
+V1/*.pyc
+V1/__pycache__/

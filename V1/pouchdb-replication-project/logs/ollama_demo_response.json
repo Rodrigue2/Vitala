@@ -1,0 +1,25 @@
+{
+  "status": 200,
+  "response": {
+    "id": "chatcmpl-772",
+    "object": "chat.completion",
+    "created": 1764161496,
+    "model": "llama3:latest",
+    "system_fingerprint": "fp_ollama",
+    "choices": [
+      {
+        "index": 0,
+        "message": {
+          "role": "assistant",
+          "content": "Bonjour ! Oui, bien sûr, je serais ravi de vous donner deux conseils pour réduire la fièvre :\n\n1. **Prendre de l'eau froide** : Buvez des verres d'eau fraîche et froides en vous sentant fatigué ou chaud. Cela aidera à éliminer le corps du surplus de chaleur causé par la fièvere.\n2. **Utiliser un moyen de refroidissement corporel** : Utilisez un moyen de refroidissement corporel comme un comprimé de feu, un sac en fourrure, ou même un linge mouillé (conseil traditionnel !).\n\nRappelez-vous que si la fièvre est élevée (>38°C) ou si vous vous sentez malade, il est essentiel de consulter un médecin pour obtenir des conseils médicaux appropriés.\n\nJ'espère que ces conseils vous seront bénéfiques !"
+        },
+        "finish_reason": "stop"
+      }
+    ],
+    "usage": {
+      "prompt_tokens": 29,
+      "completion_tokens": 210,
+      "total_tokens": 239
+    }
+  }
+}
