@@ -21,10 +21,10 @@ interface Props {
   onModelSelected?: (modelName: string) => void;
 }
 
-export const AIModelDownloader: React.FC<Props> = ({ 
-  visible, 
-  onClose, 
-  onModelSelected 
+export const AIModelDownloader: React.FC<Props> = ({
+  visible,
+  onClose,
+  onModelSelected
 }) => {
   const [modelManager] = useState(new AIModelManager());
   const [models, setModels] = useState<ModelInfo[]>([]);
@@ -41,7 +41,7 @@ export const AIModelDownloader: React.FC<Props> = ({
   const loadModels = async () => {
     try {
       setLoading(true);
-      const availableModels = await modelManager.loadModelsState();
+      const availableModels = modelManager.getAvailableMedicalModels();
       setModels(availableModels);
     } catch (error) {
       console.error('Erreur chargement modèles:', error);
@@ -52,62 +52,12 @@ export const AIModelDownloader: React.FC<Props> = ({
   };
 
   const handleDownloadModel = async (modelName: string) => {
-    try {
-      setDownloading(modelName);
-      setDownloadProgress(0);
-
-      const success = await modelManager.downloadModel(
-        modelName,
-        (progress) => setDownloadProgress(progress)
-      );
-
-      if (success) {
-        Alert.alert(
-          'Téléchargement terminé',
-          `Le modèle ${modelName} est prêt à être utilisé !`,
-          [
-            {
-              text: 'Utiliser ce modèle',
-              onPress: () => {
-                if (onModelSelected) {
-                  onModelSelected(modelName);
-                }
-                onClose();
-              }
-            },
-            { text: 'OK' }
-          ]
-        );
-        await loadModels(); // Recharger la liste
-      } else {
-        Alert.alert('Erreur', 'Échec du téléchargement du modèle');
-      }
-    } catch (error) {
-      Alert.alert('Erreur', 'Erreur lors du téléchargement');
-    } finally {
-      setDownloading(null);
-      setDownloadProgress(0);
-    }
+    // Les modèles sont déjà embarqués
+    Alert.alert('Info', 'Ce modèle est déjà disponible localement.');
   };
 
   const handleDeleteModel = async (modelName: string) => {
-    Alert.alert(
-      'Supprimer le modèle',
-      `Êtes-vous sûr de vouloir supprimer ${modelName} ?`,
-      [
-        { text: 'Annuler', style: 'cancel' },
-        {
-          text: 'Supprimer',
-          style: 'destructive',
-          onPress: async () => {
-            const success = await modelManager.deleteModel(modelName);
-            if (success) {
-              await loadModels();
-            }
-          }
-        }
-      ]
-    );
+    Alert.alert('Info', 'Les modèles embarqués ne peuvent pas être supprimés.');
   };
 
   const getModelIcon = (modelName: string): string => {
@@ -141,10 +91,10 @@ export const AIModelDownloader: React.FC<Props> = ({
     <View key={model.name} style={styles.modelCard}>
       <View style={styles.modelHeader}>
         <View style={styles.modelIconContainer}>
-          <Ionicons 
-            name={getModelIcon(model.name) as any} 
-            size={32} 
-            color="#039790" 
+          <Ionicons
+            name={getModelIcon(model.name) as any}
+            size={32}
+            color="#039790"
           />
         </View>
         <View style={styles.modelInfo}>
@@ -153,32 +103,25 @@ export const AIModelDownloader: React.FC<Props> = ({
             {getModelDescription(model.name)}
           </Text>
           <Text style={styles.modelSize}>
-            Taille: {formatSize(model.size)}
+            Taille: {formatSize(model.size_mb)}
           </Text>
         </View>
         <View style={styles.modelStatus}>
-          {model.isDownloaded ? (
-            <View style={styles.downloadedBadge}>
-              <Ionicons name="checkmark-circle" size={20} color="#10B981" />
-              <Text style={styles.downloadedText}>Téléchargé</Text>
-            </View>
-          ) : (
-            <View style={styles.notDownloadedBadge}>
-              <Ionicons name="cloud-download-outline" size={20} color="#6B7280" />
-              <Text style={styles.notDownloadedText}>Non téléchargé</Text>
-            </View>
-          )}
+          <View style={styles.downloadedBadge}>
+            <Ionicons name="checkmark-circle" size={20} color="#10B981" />
+            <Text style={styles.downloadedText}>Prêt</Text>
+          </View>
         </View>
       </View>
 
       {downloading === model.name && (
         <View style={styles.downloadProgress}>
           <View style={styles.progressBar}>
-            <View 
+            <View
               style={[
-                styles.progressFill, 
+                styles.progressFill,
                 { width: `${downloadProgress}%` }
-              ]} 
+              ]}
             />
           </View>
           <Text style={styles.progressText}>
@@ -188,54 +131,23 @@ export const AIModelDownloader: React.FC<Props> = ({
       )}
 
       <View style={styles.modelActions}>
-        {model.isDownloaded ? (
-          <>
-            <Pressable
-              style={styles.useButton}
-              onPress={() => {
-                if (onModelSelected) {
-                  onModelSelected(model.name);
-                }
-                onClose();
-              }}
-            >
-              <LinearGradient
-                colors={['#039790', '#02665E']}
-                style={styles.buttonGradient}
-              >
-                <Ionicons name="play" size={16} color="#fff" />
-                <Text style={styles.buttonText}>Utiliser</Text>
-              </LinearGradient>
-            </Pressable>
-            <Pressable
-              style={styles.deleteButton}
-              onPress={() => handleDeleteModel(model.name)}
-            >
-              <Ionicons name="trash-outline" size={16} color="#EF4444" />
-              <Text style={styles.deleteButtonText}>Supprimer</Text>
-            </Pressable>
-          </>
-        ) : (
-          <Pressable
-            style={styles.downloadButton}
-            onPress={() => handleDownloadModel(model.name)}
-            disabled={downloading !== null}
+        <Pressable
+          style={styles.useButton}
+          onPress={() => {
+            if (onModelSelected) {
+              onModelSelected(model.name);
+            }
+            onClose();
+          }}
+        >
+          <LinearGradient
+            colors={['#039790', '#02665E']}
+            style={styles.buttonGradient}
           >
-            <LinearGradient
-              colors={downloading === model.name ? ['#9CA3AF', '#6B7280'] : ['#3B82F6', '#2563EB']}
-              style={styles.buttonGradient}
-            >
-              {downloading === model.name ? (
-                <ActivityIndicator size={16} color="#fff" />
-              ) : (
-                <Ionicons name="download" size={16} color="#fff" />
-              )}
-              <Text style={styles.buttonText}>
-                {downloading === model.name ? 'Téléchargement...' : 'Télécharger'}
-              </Text>
-            </LinearGradient>
-          </Pressable>
-        )}
+            <Ionicons name="play" size={16} color="#fff" />
+            <Text style={styles.buttonText}>Sélectionner</Text>
+          </LinearGradient>
+        </Pressable>
       </View>
     </View>
   );
@@ -261,7 +173,7 @@ export const AIModelDownloader: React.FC<Props> = ({
             <Text style={styles.loadingText}>Chargement des modèles...</Text>
           </View>
         ) : (
-          <ScrollView 
+          <ScrollView
             style={styles.content}
             showsVerticalScrollIndicator={false}
           >
@@ -270,7 +182,7 @@ export const AIModelDownloader: React.FC<Props> = ({
               <View style={styles.infoText}>
                 <Text style={styles.infoTitle}>À propos des modèles IA</Text>
                 <Text style={styles.infoDescription}>
-                  Ces modèles permettent à Dr Esdras de vous offrir une assistance médicale plus intelligente. 
+                  Ces modèles permettent à Dr Esdras de vous offrir une assistance médicale plus intelligente.
                   Choisissez selon vos besoins et l'espace disponible sur votre appareil.
                 </Text>
               </View>

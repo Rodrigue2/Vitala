@@ -1,0 +1,6 @@
+﻿--- TEST BENCHMARK ---
+Donn├®es: Homme, 45 ans, Chol=300, HDL=80, PAS=165
+Non trait├®, Fumeur Oui, Diab├¿te Oui -> R├®sultat: 39% | Attendu: 47%
+Trait├®, Fumeur Oui, Diab├¿te Oui     -> R├®sultat: 30% | Attendu: 40%
+Trait├®, Fumeur Oui, Diab├¿te Non     -> R├®sultat: 18% | Attendu: 28%
+Trait├®, Fumeur Non, Diab├¿te Oui     -> R├®sultat: 17% | Attendu: 26%

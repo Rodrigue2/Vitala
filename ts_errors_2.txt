@@ -1,0 +1,2 @@
+src/screens/VaccinScreen.tsx(2803,3): error TS1117: An object literal cannot have multiple properties with the same name.
+src/screens/VaccinScreen.tsx(2809,3): error TS1117: An object literal cannot have multiple properties with the same name.

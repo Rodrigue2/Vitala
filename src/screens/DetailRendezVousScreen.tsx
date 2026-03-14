@@ -8,7 +8,7 @@ import { RootStackParamList } from '../navigation/types';
 type Props = NativeStackScreenProps<RootStackParamList, 'DetailRendezVous'>;
 
 export default function DetailRendezVousScreen({ route, navigation }: Props) {
-  const { id, date, note } = route.params;
+  const { id, date, note, clinique, type_consultation, modalite } = route.params as any;
 
   return (
     <SafeAreaView style={styles.container}>
@@ -25,21 +25,30 @@ export default function DetailRendezVousScreen({ route, navigation }: Props) {
             <Ionicons name="calendar-outline" size={22} color="#2563EB" />
             <Text style={[styles.itemTitle, { marginLeft: 10 }]}>{date}</Text>
           </View>
-          {!!note && <Text style={[styles.itemSub, { marginTop: 8 }]}>{note}</Text>}
+          <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 12 }}>
+            <Ionicons name="business-outline" size={20} color="#6B7280" />
+            <Text style={[styles.itemSub, { marginLeft: 10 }]}>{clinique || "Non spécifiée"}</Text>
+          </View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 12 }}>
+            <Ionicons name={modalite === 'video' ? 'videocam-outline' : 'people-outline'} size={20} color="#6B7280" />
+            <Text style={[styles.itemSub, { marginLeft: 10, textTransform: 'capitalize' }]}>{modalite}</Text>
+          </View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 12 }}>
+            <Ionicons name="chatbubbles-outline" size={20} color="#6B7280" />
+            <Text style={[styles.itemSub, { marginLeft: 10 }]}>{type_consultation === 'appel_direct' ? 'Appel direct' : 'RDV programmé'}</Text>
+          </View>
         </View>
 
         <View style={styles.card}>
-          <Text style={styles.cardTitle}>Infos complémentaires</Text>
-          <Text style={styles.infoText}>• Type: Contrôle</Text>
-          <Text style={styles.infoText}>• Durée estimée: 30 min</Text>
-          <Text style={styles.infoText}>• Lieu: Cabinet</Text>
+          <Text style={styles.cardTitle}>Détails</Text>
+          <Text style={styles.infoText}>{note || "Pas de note particulière pour ce rendez-vous."}</Text>
         </View>
 
         <View style={styles.actionsRow}>
           <Pressable style={[styles.actionBtn, { backgroundColor: '#E5E7EB' }]}>
             <Text style={[styles.actionText, { color: '#111' }]}>Modifier</Text>
           </Pressable>
-          <Pressable style={[styles.actionBtn, { backgroundColor: '#EF4444' }]}> 
+          <Pressable style={[styles.actionBtn, { backgroundColor: '#EF4444' }]}>
             <Text style={[styles.actionText, { color: '#fff' }]}>Annuler</Text>
           </Pressable>
         </View>

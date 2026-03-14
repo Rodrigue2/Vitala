@@ -1,9 +1,11 @@
 import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView } from 'react-native';
+import { BackgroundOrbs } from '../components/BackgroundOrbs';
 
 const ProgressScreen = ({ navigation }: any) => {
   return (
     <View style={styles.container}>
+      <View style={StyleSheet.absoluteFillObject} pointerEvents="none"><BackgroundOrbs /></View>
       {/* Header */}
       <View style={styles.header}>
         <View>
@@ -20,7 +22,7 @@ const ProgressScreen = ({ navigation }: any) => {
         </View>
       </View>
 
-      <ScrollView>
+      <ScrollView contentContainerStyle={{ paddingBottom: 100 }}>
         {/* Weekly Overview */}
         <View style={styles.card}>
           <View style={styles.cardHeader}>
@@ -107,7 +109,6 @@ export default ProgressScreen;
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#FFFFFF',
     paddingTop: 50,
     paddingHorizontal: 20,
   },
@@ -118,26 +119,27 @@ const styles = StyleSheet.create({
   },
   title: {
     fontSize: 28,
-    fontWeight: 'bold',
-    color: '#000',
+    fontWeight: '900',
+    color: '#0F172A',
   },
   subtitle: {
-    color: '#6B7280',
+    color: '#64748B',
     marginTop: 4,
+    fontWeight: '500',
   },
   toggleContainer: {
     flexDirection: 'row',
     alignItems: 'center',
   },
   toggleActive: {
-    backgroundColor: '#007AFF',
+    backgroundColor: '#0F172A',
     paddingVertical: 6,
     paddingHorizontal: 12,
     borderRadius: 20,
     marginRight: 6,
   },
   toggleInactive: {
-    backgroundColor: '#E5E7EB',
+    backgroundColor: 'rgba(255,255,255,0.5)',
     paddingVertical: 6,
     paddingHorizontal: 12,
     borderRadius: 20,
@@ -145,17 +147,25 @@ const styles = StyleSheet.create({
   toggleActiveText: {
     color: '#FFF',
     fontSize: 12,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   toggleInactiveText: {
-    color: '#6B7280',
+    color: '#64748B',
     fontSize: 12,
+    fontWeight: '600',
   },
   card: {
-    backgroundColor: '#F8F9FA',
-    padding: 20,
-    borderRadius: 16,
+    backgroundColor: '#FFFFFF',
+    padding: 24,
+    borderRadius: 24,
     marginBottom: 30,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.05,
+    shadowRadius: 12,
+    elevation: 4,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
   },
   cardHeader: {
     flexDirection: 'row',
@@ -163,42 +173,44 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   cardValue: {
-    fontSize: 24,
-    fontWeight: 'bold',
-    color: '#000',
+    fontSize: 32,
+    fontWeight: '800',
+    color: '#0F172A',
   },
   cardLabel: {
-    color: '#6B7280',
+    color: '#64748B',
     fontSize: 14,
+    fontWeight: '600',
   },
   cardRight: {
     alignItems: 'flex-end',
   },
   cardUp: {
     fontSize: 18,
-    color: '#007AFF',
+    color: '#10B981',
     fontWeight: 'bold',
   },
   progressBarBg: {
     width: '100%',
-    height: 6,
-    backgroundColor: '#E5E7EB',
-    borderRadius: 3,
+    height: 8,
+    backgroundColor: '#F1F5F9',
+    borderRadius: 4,
   },
   progressBarFill: {
-    height: 6,
-    backgroundColor: '#007AFF',
-    borderRadius: 3,
+    height: 8,
+    backgroundColor: '#0F172A',
+    borderRadius: 4,
   },
   progressText: {
-    color: '#6B7280',
-    fontSize: 12,
-    marginTop: 6,
+    color: '#64748B',
+    fontSize: 13,
+    marginTop: 8,
+    fontWeight: '500',
   },
   sectionTitle: {
-    fontSize: 18,
-    fontWeight: 'bold',
-    color: '#000',
+    fontSize: 20,
+    fontWeight: '800',
+    color: '#0F172A',
     marginBottom: 16,
   },
   metricsGrid: {
@@ -208,65 +220,97 @@ const styles = StyleSheet.create({
   },
   metricCard: {
     flex: 1,
-    backgroundColor: '#F8F9FA',
+    backgroundColor: '#FFFFFF',
     padding: 16,
     borderRadius: 16,
     marginHorizontal: 4,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.03,
+    shadowRadius: 8,
+    elevation: 2,
+    borderWidth: 1,
+    borderColor: '#F1F5F9',
   },
   metricValue: {
-    fontSize: 18,
-    fontWeight: 'bold',
-    color: '#000',
+    fontSize: 20,
+    fontWeight: '800',
+    color: '#0F172A',
   },
   metricLabel: {
-    color: '#6B7280',
+    color: '#94A3B8',
     fontSize: 12,
     marginTop: 4,
+    fontWeight: '600',
   },
   metricChange: {
-    color: '#007AFF',
+    color: '#10B981',
     fontSize: 12,
     marginTop: 4,
+    fontWeight: '700',
   },
   metricChangeGray: {
-    color: '#9CA3AF',
+    color: '#94A3B8',
     fontSize: 12,
     marginTop: 4,
+    fontWeight: '600',
   },
   prCard: {
-    backgroundColor: '#F8F9FA',
-    padding: 16,
-    borderRadius: 16,
+    backgroundColor: '#FFFFFF',
+    padding: 20,
+    borderRadius: 20,
     marginBottom: 12,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.03,
+    shadowRadius: 8,
+    elevation: 2,
+    borderWidth: 1,
+    borderColor: '#F1F5F9',
   },
   prTitle: {
     fontSize: 16,
-    fontWeight: '500',
-    color: '#000',
+    fontWeight: '700',
+    color: '#0F172A',
   },
   prDate: {
-    color: '#6B7280',
-    marginTop: 4,
+    color: '#94A3B8',
+    marginTop: 2,
+    fontSize: 13,
   },
   prValue: {
-    fontSize: 14,
-    fontWeight: '600',
-    marginTop: 6,
-    color: '#007AFF',
+    fontSize: 16,
+    fontWeight: '700',
+    marginTop: 8,
+    color: '#039790',
   },
   bottomNav: {
+    position: 'absolute',
+    bottom: 20,
+    left: 16,
+    right: 16,
+    height: 75,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 32,
     flexDirection: 'row',
-    justifyContent: 'space-around',
-    paddingVertical: 20,
-    borderTopWidth: 1,
-    borderColor: '#E5E7EB',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.1,
+    shadowRadius: 10,
+    elevation: 10,
+    borderWidth: 1,
+    borderColor: '#F1F5F9',
+    paddingHorizontal: 40,
   },
   navItem: {
     fontSize: 14,
-    color: '#6B7280',
+    color: '#64748B',
+    fontWeight: '500',
   },
   navItemActive: {
-    color: '#007AFF',
-    fontWeight: 'bold',
+    color: '#039790',
+    fontWeight: '700',
   },
 });

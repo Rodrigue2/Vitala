@@ -10,22 +10,28 @@ import {
   TouchableOpacity,
   Animated,
   TextInput,
+  Image,
   Platform,
+  Keyboard,
+  KeyboardAvoidingView,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../navigation/types';
 import { LinearGradient } from 'expo-linear-gradient';
+import { BackgroundOrbs } from '../components/BackgroundOrbs';
 
 // AI Imports
 import { useAI } from '../context/AIContext';
 import { MedicalContext, AIResponse } from '../services/ai/MedicalAIService';
+import { createFullPatientProfile, updateMedicalProfile, getPatientProfile, getHTAProfil } from '../services/database';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
 
 
 
-type Props = NativeStackScreenProps<RootStackParamList, 'Home'>;
+type Props = NativeStackScreenProps<RootStackParamList, 'InteractiveOnboarding'>;
 
 const HomeScreen = ({ navigation }: Props) => {
   // Context IA
@@ -35,6 +41,9 @@ const HomeScreen = ({ navigation }: Props) => {
   const [isTyping, setIsTyping] = useState(false);
   const [cursorVisible, setCursorVisible] = useState(true);
   const [aiResponse, setAiResponse] = useState<AIResponse | null>(null);
+
+  // État pour le risque Framingham (HTA)
+  const [cardioRisk, setCardioRisk] = useState<string | null>(null);
 
   // États pour l'onboarding IA
   const [userInfo, setUserInfo] = useState({
@@ -46,6 +55,7 @@ const HomeScreen = ({ navigation }: Props) => {
     poids: '',
     taille: '',
     groupeSanguin: '',
+    glycemie: '',
     suiviRegles: '',
     aEncoreRegles: '',
     joursDernieresRegles: '',
@@ -60,8 +70,9 @@ const HomeScreen = ({ navigation }: Props) => {
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
   const [inputValue, setInputValue] = useState('');
   const [displayedText, setDisplayedText] = useState('');
-  const [displayedName, setDisplayedName] = useState('Vitala');
+  const [displayedName, setDisplayedName] = useState('Vitalia');
   const [isNameAnimating, setIsNameAnimating] = useState(false);
+  const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
 
   // Liste des questions dans l'ordre
   const questions = [
@@ -70,9 +81,9 @@ const HomeScreen = ({ navigation }: Props) => {
     { key: 'sexe', message: "Parfait ! Êtes-vous un homme ou une femme ?" },
     { key: 'age', message: "Merci ! Quel âge avez-vous ?" },
     { key: 'poids', message: "Pouvez-vous me dire votre poids en kg ?", optional: true },
-    { key: 'contact', message: "Noté. Quel est votre numéro de téléphone ?" },
     { key: 'taille', message: "Et votre taille en cm ?", optional: true },
-    { key: 'groupeSanguin', message: "Enfin, quel est votre groupe sanguin ?", optional: true },
+    { key: 'groupeSanguin', message: "Pour finir votre profil médical, quel est votre groupe sanguin ? (A+, O-, etc.)", optional: true },
+    { key: 'glycemie', message: "Dernière chose, quel est votre taux de glycémie habituel ?", optional: true },
     { key: 'suiviRegles', message: "Souhaitez-vous que je vous aide à suivre votre cycle menstruel ?", onlyForWomen: true },
     { key: 'aEncoreRegles', message: "Avez-vous toujours vos règles actuellement ?", onlyForWomen: true, onlyIfTrackingCycle: true },
     { key: 'joursDernieresRegles', message: "Il y a combien de jours avez-vous eu vos dernières règles ?", onlyForWomen: true, onlyIfTrackingCycle: true, onlyIfHasRegles: true },
@@ -102,16 +113,122 @@ const HomeScreen = ({ navigation }: Props) => {
   const imc = (poidsKg && tailleM) ? poidsKg / (tailleM * tailleM) : 0;
 
   useEffect(() => {
-    startOnboardingFlow();
+    checkExistingProfile();
     startBreathingAnimation();
   }, []); // Seulement au montage du composant
 
+  const findFirstUnansweredQuestionIndex = (info: any): number => {
+    for (let i = 0; i < questions.length; i++) {
+      const q = questions[i];
+      if (q.key === 'complete') continue;
+
+      // Check if question is valid for this user
+      if (q.onlyForWomen && info.sexe === 'Homme') continue;
+      // ... logic from findNextValidQuestionIndex could be partially reused or we just check if it's empty
+
+      const val = info[q.key];
+      if (!val || val === '' || (q.key === 'poids' && val === '0') || (q.key === 'taille' && val === '0')) {
+        return i;
+      }
+    }
+    return questions.findIndex(q => q.key === 'complete');
+  };
+
+  const checkExistingProfile = async () => {
+    try {
+      let savedProfile = await AsyncStorage.getItem('user_profile_local');
+      let data: any = null;
+
+      if (savedProfile) {
+        data = JSON.parse(savedProfile);
+      } else {
+        // Fallback SQLite
+        const dbProfile = await getPatientProfile();
+        if (dbProfile) {
+          data = dbProfile;
+          await AsyncStorage.setItem('user_profile_local', JSON.stringify(dbProfile));
+        }
+      }
+
+      // Fetch Cardiovascular risk profile
+      try {
+        const htaProfil = await getHTAProfil();
+        if (htaProfil && htaProfil.category) {
+          setCardioRisk(htaProfil.category);
+        }
+      } catch (e) {
+        console.error('Error fetching HTA profil:', e);
+      }
+
+      if (data) {
+        const updatedInfo = {
+          ...userInfo,
+          ...data,
+          age: data.age ? String(data.age) : '',
+          poids: data.poids ? String(data.poids) : '',
+          taille: data.taille ? String(data.taille) : '',
+        };
+        setUserInfo(updatedInfo);
+        setDisplayedName(data.prenom || 'Utilisateur');
+
+        const isComplete = await AsyncStorage.getItem('user_profile_complete');
+        const isForceRetest = await AsyncStorage.getItem('force_retest');
+
+        if (isForceRetest === 'true') {
+          // Si on force le retest, on vide les champs médicaux volatils pour déclencher les questions
+          const retestInfo = {
+            ...updatedInfo,
+            poids: '',
+            glycemie: '',
+            isComplete: false,
+          };
+          setUserInfo(retestInfo);
+          // On commence directement à la question du poids (index 4)
+          setCurrentQuestionIndex(questions.findIndex(q => q.key === 'poids'));
+          await AsyncStorage.removeItem('force_retest'); // On consomme le flag
+        } else if (isComplete === 'true') {
+          setCurrentQuestionIndex(questions.findIndex(q => q.key === 'complete'));
+        } else {
+          // Reprendre à la première question vide
+          const nextIndex = findFirstUnansweredQuestionIndex(updatedInfo);
+          setCurrentQuestionIndex(nextIndex);
+        }
+      } else {
+        startOnboardingFlow();
+      }
+    } catch (e) {
+      console.error('Error checking profile:', e);
+      startOnboardingFlow();
+    }
+  };
+
+  useEffect(() => {
+    const keyboardDidShowListener = Keyboard.addListener(
+      Platform.OS === 'android' ? 'keyboardDidShow' : 'keyboardWillShow',
+      () => setIsKeyboardVisible(true)
+    );
+    const keyboardDidHideListener = Keyboard.addListener(
+      Platform.OS === 'android' ? 'keyboardDidHide' : 'keyboardWillHide',
+      () => setIsKeyboardVisible(false)
+    );
+
+    return () => {
+      keyboardDidShowListener.remove();
+      keyboardDidHideListener.remove();
+    };
+  }, []);
+
   // Déclencher automatiquement la prochaine question quand l'index change
   useEffect(() => {
-    if (currentQuestionIndex > 0) {
+    // Only auto-advance if NOT complete yet, or if we are just starting fresh
+    if (currentQuestionIndex > 0 && !userInfo.isComplete) {
       setTimeout(() => {
         startOnboardingFlow();
       }, 500);
+    } else if (userInfo.isComplete) {
+      // If complete, ensure we show the final message
+      setIsTyping(true);
+      typeMessage(getCurrentMessage(), 0);
     }
   }, [currentQuestionIndex]);
 
@@ -260,7 +377,8 @@ const HomeScreen = ({ navigation }: Props) => {
     typeMessage(message, 0);
   };
 
-  const handleInputSubmit = (value: string) => {
+
+  const handleInputSubmit = async (value: string) => {
     if (!value.trim() || currentQuestionIndex >= questions.length) return;
 
     const currentQuestion = questions[currentQuestionIndex];
@@ -269,7 +387,7 @@ const HomeScreen = ({ navigation }: Props) => {
     let shouldAnimateName = false;
 
     // Calculer le nouvel état LOCALEMENT pour l'utiliser immédiatement
-    const calculateNewInfo = (prevInfo: typeof userInfo) => {
+    const calculateNewInfo = async (prevInfo: typeof userInfo) => {
       const newUserInfo = { ...prevInfo };
 
       switch (currentQuestion.key) {
@@ -296,7 +414,16 @@ const HomeScreen = ({ navigation }: Props) => {
           if (taille > 0 && taille < 250) newUserInfo.taille = value;
           else { alert('Veuillez entrer une taille valide'); throw new Error('Invalid input'); }
           break;
-        case 'groupeSanguin': newUserInfo.groupeSanguin = value; break;
+        case 'groupeSanguin':
+          newUserInfo.groupeSanguin = value;
+          break;
+        case 'glycemie':
+          newUserInfo.glycemie = value;
+          // Si c'est un homme, on considère que le profil est complet après après les constantes
+          if (newUserInfo.sexe === 'Homme') {
+            newUserInfo.isComplete = true;
+          }
+          break;
         case 'suiviRegles':
           newUserInfo.suiviRegles = value;
           if (value === 'Non') newUserInfo.isComplete = true; // Stop here if no tracking
@@ -334,14 +461,43 @@ const HomeScreen = ({ navigation }: Props) => {
           } else { alert('Veuillez entrer un nombre de semaines valide (0-42)'); throw new Error('Invalid input'); }
           break;
       }
+
+      // SAUVEGARDE INCRÉMENTALE EN BASE DE DONNÉES
+      // On ne sauvegarde en DB que les champs médicaux qui ont des colonnes dédiées
+      const medicalFields = ['groupeSanguin', 'glycemie', 'poids', 'taille', 'sexe'];
+      if (medicalFields.includes(currentQuestion.key)) {
+        await updateMedicalProfile(currentQuestion.key as any, value);
+      }
+
       return newUserInfo;
     };
 
     try {
-      const newUserInfo = calculateNewInfo(userInfo);
+      const newUserInfo = await calculateNewInfo(userInfo);
 
       // Mettre à jour le state
       setUserInfo(newUserInfo);
+
+      // SAUVEGARDE EN BASE DE DONNÉES SI COMPLET
+      if (newUserInfo.isComplete && !userInfo.isComplete) {
+        console.log('🎉 Profil complet ! Sauvegarde en cours...');
+        const profileData = {
+          nom: newUserInfo.nom,
+          prenom: newUserInfo.prenom,
+          telephone: newUserInfo.telephone,
+          sexe: newUserInfo.sexe,
+          age: parseInt(newUserInfo.age || '0'),
+          poids: parseFloat(newUserInfo.poids || '0'),
+          taille: parseFloat(newUserInfo.taille || '0'),
+          groupeSanguin: newUserInfo.groupeSanguin,
+          glycemie: newUserInfo.glycemie
+        };
+
+        await createFullPatientProfile(profileData);
+        await AsyncStorage.setItem('user_profile_complete', 'true');
+        // Optionnel : Sauvegarder localement pour rehydratation future
+        await AsyncStorage.setItem('user_profile_local', JSON.stringify(profileData));
+      }
 
       // Déclencher l'animation du nom si nécessaire
       if (shouldAnimateName) {
@@ -357,6 +513,7 @@ const HomeScreen = ({ navigation }: Props) => {
       setInputValue('');
     } catch (e) {
       // Validation err, do nothing
+      console.error(e);
     }
   };
 
@@ -379,7 +536,9 @@ const HomeScreen = ({ navigation }: Props) => {
             break;
           case 'groupeSanguin':
             newUserInfo.groupeSanguin = 'Non renseigné';
-            newUserInfo.isComplete = true;
+            if (newUserInfo.sexe === 'Homme') {
+              newUserInfo.isComplete = true;
+            }
             break;
         }
 
@@ -719,885 +878,889 @@ const HomeScreen = ({ navigation }: Props) => {
 
   return (
     <SafeAreaView style={styles.container}>
-      <ScrollView
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingBottom: 60 }}
+      <View style={StyleSheet.absoluteFillObject} pointerEvents="none"><BackgroundOrbs /></View>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        style={{ flex: 1 }}
       >
-        {/* Header */}
-        <View style={styles.header}>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.title}>{displayedName}</Text>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <Pressable
-                style={styles.subscriptionButton}
-                onPress={() => navigation.navigate('Plan')}
-              >
-                <Ionicons name="ribbon-outline" size={16} color="#F97316" />
-                <Text style={styles.subtitle}>Standard</Text>
-                <Ionicons name="chevron-forward" size={14} color="#000000ff" style={{ marginLeft: 8 }} />
-              </Pressable>
-
-              {getAIStatus().isReady && (
-                <View style={styles.aiBadge}>
-                  <Ionicons name="sparkles" size={12} color="#fff" />
-                  <Text style={styles.aiBadgeText}>IA Avancée</Text>
-                </View>
-              )}
-            </View>
-          </View>
-          <View style={styles.avatar}>
-            <Ionicons name="person-circle-outline" size={34} color="#6B7280" />
-          </View>
-        </View>
-
-        {/* Quick Stats */}
-        <View style={styles.quickStats}>
-          <View style={styles.metricCard}>
-            <Text style={styles.metricValue}>
-              {poidsKg ? `${poidsKg} Kg` : '(...)'}
-            </Text>
-            <Text style={styles.metricLabel}>Poids</Text>
-          </View>
-          <View style={styles.metricCard}>
-            <Text style={styles.metricValue}>
-              {tailleCm ? `${tailleCm} cm` : '(...)'}
-            </Text>
-            <Text style={styles.metricLabel}>Taille</Text>
-          </View>
-          <LinearGradient
-            colors={['#1f9993ff', '#065c52ff']}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={styles.metricCard}
-          >
-            <Text style={[styles.metricValue, { color: '#fff' }]}>
-              {userInfo.groupeSanguin && userInfo.groupeSanguin !== 'Non renseigné' ? userInfo.groupeSanguin : '(...)'}
-            </Text>
-            <Text style={[styles.metricLabel, { color: '#fff' }]}>Groupe</Text>
-          </LinearGradient>
-        </View>
-
-        {/* Premium Wallet Card */}
-        <Pressable onPress={() => navigation.navigate('Wallet')}>
-          <LinearGradient
-            colors={['#0F766E', '#115E59', '#134E4A']} // Teal-700 to Teal-900
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={{
-              borderRadius: 20,
-              padding: 24,
-              marginBottom: 24,
-              minHeight: 160,
-              justifyContent: 'space-between',
-              position: 'relative',
-              overflow: 'hidden',
-              ...Platform.select({
-                ios: {
-                  shadowColor: '#134E4A',
-                  shadowOffset: { width: 0, height: 8 },
-                  shadowOpacity: 0.2,
-                  shadowRadius: 16,
-                },
-                android: {
-                  elevation: 8,
-                },
-                default: {
-                  // @ts-ignore
-                  boxShadow: '0 8px 16px rgba(19, 78, 74, 0.2)'
-                }
-              })
-            }}
-          >
-            {/* Background Decor */}
-            <View style={{ position: 'absolute', right: -20, top: -20, width: 150, height: 150, borderRadius: 75, backgroundColor: '#ffffff10' }} />
-            <View style={{ position: 'absolute', right: 40, bottom: -40, width: 100, height: 100, borderRadius: 50, backgroundColor: '#ffffff05' }} />
-
-            {/* Header */}
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-              <View>
-                <Text style={{ color: '#CCFBF1', fontSize: 12, fontWeight: '600', letterSpacing: 1, textTransform: 'uppercase' }}>
-                  Crédit Santé
-                </Text>
-                <Text style={{ color: '#fff', fontSize: 10, opacity: 0.8, marginTop: 2 }}>Vitala Wallet</Text>
-              </View>
-              {/* Chip Icon Simulation */}
-              <View style={{ opacity: 0.9 }}>
-                <Ionicons name="hardware-chip" size={36} color="#fbbf24" />
-              </View>
-            </View>
-
-            {/* Balance */}
-            <View>
-              <Text style={{ color: '#fff', fontSize: 32, fontWeight: '800', letterSpacing: -1 }}>
-                <Text>1 800 </Text><Text style={{ fontSize: 16, fontWeight: '600', color: '#CCFBF1' }}>XOF</Text>
-              </Text>
-            </View>
-
-            {/* Footer / Action */}
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 12 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                <Text style={{ color: '#CCFBF1', fontSize: 12, fontFamily: 'monospace' }}>**** 8842</Text>
-              </View>
-
-              <Pressable
-                onPress={(e) => {
-                  e.stopPropagation();
-                  navigation.navigate('Deposit');
-                }}
-                style={({ pressed }) => ({
-                  backgroundColor: '#ffffff20',
-                  paddingVertical: 8,
-                  paddingHorizontal: 16,
-                  borderRadius: 12,
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  borderWidth: 1,
-                  borderColor: '#ffffff30',
-                  opacity: pressed ? 0.8 : 1
-                })}
-              >
-                <Ionicons name="add" size={16} color="#fff" style={{ marginRight: 4 }} />
-                <Text style={{ color: '#fff', fontWeight: '600', fontSize: 12 }}>Recharger</Text>
-              </Pressable>
-            </View>
-          </LinearGradient>
-        </Pressable>
-
-        {/* AI Assistant Block */}
-        <View style={styles.aiCard}>
-          <View style={styles.aiContent}>
-            <View style={styles.aiTextSection}>
-              <View style={styles.aiHeader}>
-                <Animated.View
-                  style={[
-                    styles.aiIconContainer,
-                    {
-                      transform: [{ scale: breathingAnimation }],
-                    },
-                  ]}
+        <ScrollView
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={{ paddingBottom: 100 }}
+        >
+          {/* Header */}
+          <View style={styles.header}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.userName}>{displayedName}</Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <Pressable
+                  style={styles.subscriptionButton}
+                  onPress={() => navigation.navigate('Plan')}
                 >
-                  <Ionicons name="sparkles" size={20} color="#8B5CF6" />
-                </Animated.View>
-                <View style={styles.aiTitleContainer}>
-                  <Text style={styles.aiTitle}>Dr Esdras</Text>
-                  {isAIInitialized && (
-                    <View style={[
-                      styles.aiStatusBadge,
-                      { backgroundColor: isAIReady ? '#10B981' : '#F59E0B' }
-                    ]}>
-                      <Text style={styles.aiStatusText}>
-                        {isAIReady ? 'IA Avancée' : 'Mode Simple'}
-                      </Text>
-                    </View>
-                  )}
+                  <Ionicons name="ribbon-outline" size={16} color="#F97316" />
+                  <Text style={styles.subtitle}>Standard</Text>
+                  <Ionicons name="chevron-forward" size={14} color="#000000ff" style={{ marginLeft: 8 }} />
+                </Pressable>
+
+                {getAIStatus().isReady && (
+                  <View style={styles.aiBadge}>
+                    <Ionicons name="sparkles" size={12} color="#fff" />
+                    <Text style={styles.aiBadgeText}>IA Avancée</Text>
+                  </View>
+                )}
+              </View>
+            </View>
+            <View style={{ flexDirection: 'row', gap: 12 }}>
+              <TouchableOpacity style={styles.headerIconButton}>
+                <Ionicons name="notifications-outline" size={24} color="#1E293B" />
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.avatar} onPress={() => navigation.navigate('Profile')}>
+                <Ionicons name="person-outline" size={24} color="#6B7280" />
+              </TouchableOpacity>
+            </View>
+          </View>
+
+          {/* MES CONSTANTES */}
+          <View style={{ marginBottom: 12 }}>
+            <Text style={styles.sectionHeading}>MES CONSTANTES</Text>
+          </View>
+
+          <View style={styles.quickStats}>
+            {/* Groupe Sanguin */}
+            <LinearGradient
+              colors={['#EF4444', '#DC2626']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={styles.metricCard}
+            >
+              <Ionicons name="water" size={18} color="#fff" style={{ position: 'absolute', top: 12, right: 12, opacity: 0.3 }} />
+              <Text style={[styles.metricValue, { color: '#fff' }]}>
+                {userInfo.groupeSanguin && userInfo.groupeSanguin !== 'Non renseigné' ? userInfo.groupeSanguin : 'A+'}
+              </Text>
+              <Text style={[styles.metricLabel, { color: '#fff' }]}>GROUPE</Text>
+            </LinearGradient>
+
+            {/* IMC Enrichi */}
+            <View style={styles.metricCard}>
+              <Text style={styles.metricValue}>
+                {imc > 0 ? imc.toFixed(1) : '--'}
+              </Text>
+              <Text style={styles.metricLabel}>IMC</Text>
+              {/* IMC Context Bar */}
+              <View style={styles.miniProgressBar}>
+                <View style={[styles.miniProgressFill, {
+                  width: '100%',
+                  backgroundColor: imc === 0 ? '#E2E8F0' : getImcColor(),
+                  opacity: 0.3
+                }]} />
+                <View style={[styles.miniProgressIndicator, {
+                  left: `${Math.min(100, (imc / 40) * 100)}%`,
+                  backgroundColor: getImcColor()
+                }]} />
+              </View>
+            </View>
+
+            {/* Prévention Score */}
+            <TouchableOpacity
+              style={styles.metricCard}
+              onPress={() => navigation.navigate('PreventionHome')}
+            >
+              <Text style={[styles.metricValue, { color: '#039790' }]}>
+                78%
+              </Text>
+              <Text style={styles.metricLabel}>SCORE SANTÉ</Text>
+              <View style={styles.miniProgressBar}>
+                <View style={[styles.miniProgressFill, { width: '78%', backgroundColor: '#039790' }]} />
+              </View>
+            </TouchableOpacity>
+          </View>
+
+          {/* Premium Wallet Card */}
+          <Pressable onPress={() => navigation.navigate('Deposit')}>
+            <LinearGradient
+              colors={['#0F766E', '#115E59', '#134E4A']} // Teal-700 to Teal-900
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={{
+                borderRadius: 20,
+                padding: 24,
+                marginBottom: 24,
+                minHeight: 160,
+                justifyContent: 'space-between',
+                position: 'relative',
+                overflow: 'hidden',
+                ...Platform.select({
+                  ios: {
+                    shadowColor: '#134E4A',
+                    shadowOffset: { width: 0, height: 8 },
+                    shadowOpacity: 0.2,
+                    shadowRadius: 16,
+                  },
+                  android: {
+                    elevation: 8,
+                  },
+                  default: {
+                    // @ts-ignore
+                    boxShadow: '0 8px 16px rgba(19, 78, 74, 0.2)'
+                  }
+                })
+              }}
+            >
+              {/* Background Decor */}
+              <View style={{ position: 'absolute', right: -20, top: -20, width: 150, height: 150, borderRadius: 75, backgroundColor: '#ffffff10' }} />
+              <View style={{ position: 'absolute', right: 40, bottom: -40, width: 100, height: 100, borderRadius: 50, backgroundColor: '#ffffff05' }} />
+
+              {/* Header */}
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                <View>
+                  <Text style={{ color: '#CCFBF1', fontSize: 12, fontWeight: '600', letterSpacing: 1, textTransform: 'uppercase' }}>
+                    Crédit Santé
+                  </Text>
+                  <Text style={{ color: '#fff', fontSize: 10, opacity: 0.8, marginTop: 2 }}>Vitalia Wallet</Text>
+                </View>
+                {/* Chip Icon Simulation */}
+                <View style={{ opacity: 0.9 }}>
+                  <Ionicons name="hardware-chip" size={36} color="#fbbf24" />
                 </View>
               </View>
-              <View style={styles.aiTextContainer}>
-                <Text style={styles.aiDescription}>
-                  {displayedText}
-                  {isTyping && (
-                    <Text style={[styles.cursor, { opacity: cursorVisible ? 1 : 0 }]}>●</Text>
-                  )}
-                </Text>
 
-                {!isTyping && currentQuestionIndex < questions.length - 1 && (
-                  <View style={styles.inputContainer}>
-                    {questions[currentQuestionIndex]?.key === 'groupeSanguin' ? (
-                      // Sélecteur pour le groupe sanguin
-                      <View style={styles.bloodTypeContainer}>
-                        {['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-', 'Je ne sais pas'].map((type) => (
-                          <Pressable
-                            key={type}
-                            style={[
-                              styles.bloodTypeButton,
-                              inputValue === type && styles.bloodTypeButtonSelected,
-                              type === 'Je ne sais pas' && { width: '100%', marginTop: 8 }
-                            ]}
-                            onPress={() => handleInputSubmit(type)}
-                          >
-                            <Text style={[
-                              styles.bloodTypeText,
-                              inputValue === type && styles.bloodTypeTextSelected
-                            ]}>
-                              {type}
-                            </Text>
-                          </Pressable>
-                        ))}
-                      </View>
-                    ) : questions[currentQuestionIndex]?.key === 'sexe' ? (
-                      // Sélecteur pour le sexe
-                      <View style={styles.bloodTypeContainer}>
-                        {['Homme', 'Femme'].map((sexe) => (
-                          <Pressable
-                            key={sexe}
-                            style={[
-                              styles.bloodTypeButton,
-                              inputValue === sexe && styles.bloodTypeButtonSelected
-                            ]}
-                            onPress={() => handleInputSubmit(sexe)}
-                          >
-                            <Text style={[
-                              styles.bloodTypeText,
-                              inputValue === sexe && styles.bloodTypeTextSelected
-                            ]}>
-                              {sexe}
-                            </Text>
-                          </Pressable>
-                        ))}
-                      </View>
-                    ) : questions[currentQuestionIndex]?.key === 'suiviRegles' ||
-                      questions[currentQuestionIndex]?.key === 'aEncoreRegles' ||
-                      questions[currentQuestionIndex]?.key === 'vuMedecinGrossesse' ||
-                      questions[currentQuestionIndex]?.key === 'faitTestGrossesse' ? (
-                      // Sélecteur pour les questions Oui/Non
-                      <View style={styles.bloodTypeContainer}>
-                        {['Oui', 'Non'].map((reponse) => (
-                          <Pressable
-                            key={reponse}
-                            style={[
-                              styles.bloodTypeButton,
-                              inputValue === reponse && styles.bloodTypeButtonSelected
-                            ]}
-                            onPress={() => handleInputSubmit(reponse)}
-                          >
-                            <Text style={[
-                              styles.bloodTypeText,
-                              inputValue === reponse && styles.bloodTypeTextSelected
-                            ]}>
-                              {reponse}
-                            </Text>
-                          </Pressable>
-                        ))}
-                      </View>
-                    ) : questions[currentQuestionIndex]?.key === 'confirmeGrossesse' ? (
-                      // Sélecteur pour confirmeGrossesse avec Peut-être
-                      <View style={styles.bloodTypeContainer}>
-                        {['Oui', 'Non', 'Peut-être'].map((reponse) => (
-                          <Pressable
-                            key={reponse}
-                            style={[
-                              styles.bloodTypeButton,
-                              inputValue === reponse && styles.bloodTypeButtonSelected
-                            ]}
-                            onPress={() => handleInputSubmit(reponse)}
-                          >
-                            <Text style={[
-                              styles.bloodTypeText,
-                              inputValue === reponse && styles.bloodTypeTextSelected
-                            ]}>
-                              {reponse}
-                            </Text>
-                          </Pressable>
-                        ))}
-                      </View>
-                    ) : questions[currentQuestionIndex]?.key === 'resultatTest' ? (
-                      // Sélecteur pour le résultat du test
-                      <View style={styles.bloodTypeContainer}>
-                        {['Positif', 'Négatif'].map((resultat) => (
-                          <Pressable
-                            key={resultat}
-                            style={[
-                              styles.bloodTypeButton,
-                              inputValue === resultat && styles.bloodTypeButtonSelected
-                            ]}
-                            onPress={() => handleInputSubmit(resultat)}
-                          >
-                            <Text style={[
-                              styles.bloodTypeText,
-                              inputValue === resultat && styles.bloodTypeTextSelected
-                            ]}>
-                              {resultat}
-                            </Text>
-                          </Pressable>
-                        ))}
-                      </View>
-                    ) : (
-                      // Champ de saisie normal
-                      <>
-                        <View style={styles.textInputContainer}>
+              {/* Balance */}
+              <View>
+                <Text style={{ color: '#fff', fontSize: 32, fontWeight: '800', letterSpacing: -1 }}>
+                  <Text>1 800 </Text><Text style={{ fontSize: 16, fontWeight: '600', color: '#CCFBF1' }}>XOF</Text>
+                </Text>
+              </View>
+
+              {/* Footer / Action */}
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 12 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                  <Text style={{ color: '#CCFBF1', fontSize: 12, fontFamily: 'monospace' }}>**** 8842</Text>
+                </View>
+
+                <Pressable
+                  onPress={(e) => {
+                    e.stopPropagation();
+                    navigation.navigate('Deposit');
+                  }}
+                  style={({ pressed }) => ({
+                    backgroundColor: '#ffffff20',
+                    paddingVertical: 8,
+                    paddingHorizontal: 16,
+                    borderRadius: 12,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    borderWidth: 1,
+                    borderColor: '#ffffff30',
+                    opacity: pressed ? 0.8 : 1
+                  })}
+                >
+                  <Ionicons name="add" size={16} color="#fff" style={{ marginRight: 4 }} />
+                  <Text style={{ color: '#fff', fontWeight: '600', fontSize: 12 }}>Recharger</Text>
+                </Pressable>
+              </View>
+            </LinearGradient>
+          </Pressable>
+
+          {/* AI Assistant Block - Modernized Conversational Style */}
+          <View style={styles.aiCard}>
+            <Image
+              source={require('../../assets/caducee.png')}
+              style={{
+                position: 'absolute',
+                alignSelf: 'center',
+                top: '12%',
+                width: 140,
+                height: 140,
+                opacity: Platform.OS === 'ios' ? 0.12 : 0.08
+              }}
+              resizeMode="contain"
+            />
+            <View style={styles.aiContent}>
+              <View style={styles.aiTextSection}>
+                <View style={styles.aiHeader}>
+                  <Animated.View
+                    style={[
+                      styles.aiIconContainer,
+                      {
+                        transform: [{ scale: breathingAnimation }],
+                      },
+                    ]}
+                  >
+                    <Ionicons name="sparkles" size={20} color="#8B5CF6" />
+                  </Animated.View>
+                  <View style={styles.aiTitleContainer}>
+                    <Text style={styles.aiTitle}>Dr. Esdras</Text>
+                    <View style={styles.aiStatusBadge}>
+                      <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: '#fff', marginRight: 4 }} />
+                      <Text style={styles.aiStatusText}>En ligne</Text>
+                    </View>
+                  </View>
+                </View>
+
+                <View style={styles.aiMessageBubble}>
+                  <Text style={styles.aiDescription}>
+                    {displayedText}
+                    {isTyping && (
+                      <Text style={[styles.cursor, { opacity: cursorVisible ? 1 : 0 }]}>|</Text>
+                    )}
+                  </Text>
+                </View>
+
+                {!isTyping && currentQuestionIndex < questions.length && (
+                  <View style={styles.aiInteractions}>
+                    {/* Suggestion Chips */}
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      style={styles.chipsScroll}
+                      contentContainerStyle={styles.chipsContainer}
+                    >
+                      <TouchableOpacity style={styles.chip} onPress={() => setInputValue("Prochain RDV ?")}>
+                        <Text style={styles.chipText}>Prochain RDV ?</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity style={styles.chip} onPress={() => setInputValue("Mon IMC ?")}>
+                        <Text style={styles.chipText}>Mon IMC ?</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity style={styles.chip} onPress={() => setInputValue("Conseils santé")}>
+                        <Text style={styles.chipText}>Conseils</Text>
+                      </TouchableOpacity>
+                    </ScrollView>
+
+                    {/* Bubble Style Input */}
+                    <View style={styles.bubbleInputWrapper}>
+                      {questions[currentQuestionIndex]?.key === 'groupeSanguin' ? (
+                        <View style={styles.bloodTypeContainer}>
+                          {['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'].map((type) => (
+                            <Pressable
+                              key={type}
+                              style={[
+                                styles.bloodTypeButton,
+                                inputValue === type && styles.bloodTypeButtonSelected
+                              ]}
+                              onPress={() => handleInputSubmit(type)}
+                            >
+                              <Text style={[
+                                styles.bloodTypeText,
+                                inputValue === type && styles.bloodTypeTextSelected
+                              ]}>
+                                {type}
+                              </Text>
+                            </Pressable>
+                          ))}
+                        </View>
+                      ) : (
+                        <View style={styles.bubbleInputContainer}>
                           <TextInput
-                            style={[styles.textInput, Platform.OS === 'web' && {
-                              // @ts-ignore
-                              outlineStyle: 'none',
-                              borderStyle: 'none',
-                            } as any]}
+                            style={[styles.textInput, Platform.OS === 'web' && { outlineStyle: 'none' } as any]}
                             value={inputValue}
                             onChangeText={setInputValue}
-                            placeholder="Tapez votre réponse..."
-                            placeholderTextColor="#9CA3AF"
-                            keyboardType={
-                              questions[currentQuestionIndex]?.key === 'age' ||
-                                questions[currentQuestionIndex]?.key === 'poids' ||
-                                questions[currentQuestionIndex]?.key === 'taille' ||
-                                questions[currentQuestionIndex]?.key === 'joursDernieresRegles' ||
-                                questions[currentQuestionIndex]?.key === 'tempsDepuisDernieresRegles' ||
-                                questions[currentQuestionIndex]?.key === 'semainesGrossesse'
-                                ? 'numeric' : 'default'
-                            }
+                            placeholder="Répondez ici..."
+                            placeholderTextColor="#94A3B8"
                             onSubmitEditing={() => handleInputSubmit(inputValue)}
-                            autoFocus={true}
                           />
-                          <Pressable
-                            style={styles.submitButton}
+                          <TouchableOpacity
+                            style={styles.bubbleSendButton}
                             onPress={() => handleInputSubmit(inputValue)}
                           >
-                            <Ionicons name="send" size={20} color="#fff" />
-                          </Pressable>
+                            <LinearGradient
+                              colors={['#8B5CF6', '#7C3AED']}
+                              style={styles.sendIconGradient}
+                            >
+                              <Ionicons name="arrow-up" size={20} color="#fff" />
+                            </LinearGradient>
+                          </TouchableOpacity>
                         </View>
-                        {shouldShowSkipButton() && (
-                          <Pressable
-                            style={styles.skipButton}
-                            onPress={() => handleSkipQuestion()}
-                          >
-                            <Text style={styles.skipButtonText}>Passer</Text>
-                          </Pressable>
-                        )}
-                      </>
-                    )}
-                  </View>
-                )}
-              </View>
-            </View>
-            {(isTyping || (userInfo.isComplete && currentQuestionIndex >= questions.length - 1)) && (
-              <Pressable
-                style={styles.aiButton}
-                onPress={() => {
-                  console.log('Bouton Discuter cliqué - Mode AI Intelligent');
-                  // Navigation vers la conversation avec une phrase de bienvenue
-                  navigation.navigate('Conversation');
-                }}
-              >
-                <LinearGradient
-                  colors={['#8B5CF6', '#7C3AED']}
-                  start={{ x: 0, y: 0 }}
-                  end={{ x: 1, y: 0 }}
-                  style={styles.aiButtonGradient}
-                >
-                  <Ionicons name="chatbubble-ellipses-outline" size={16} color="#fff" />
-                  <Text style={styles.aiButtonText}>Discuter</Text>
-                </LinearGradient>
-              </Pressable>
-            )}
-          </View>
-        </View>
-
-        {/* Bloc de suivi de grossesse pour les femmes enceintes */}
-        {userInfo.sexe === 'Femme' && isPregnant() && (() => {
-          const pregnancyInfo = getPregnancyInfo();
-          return (
-            <View style={styles.pregnancyTrackingCard}>
-              <View style={styles.pregnancyHeader}>
-                <View style={styles.pregnancyIconContainer}>
-                  <Ionicons name="heart" size={24} color="#F97316" />
-                </View>
-                <View style={styles.pregnancyTitleContainer}>
-                  <Text style={styles.pregnancyTitle}>Suivi de Grossesse</Text>
-                  <Text style={styles.pregnancySubtitle}>
-                    {pregnancyInfo ? `${pregnancyInfo.trimestre}e trimestre • ${pregnancyInfo.semaines} semaines` : 'Félicitations pour votre grossesse !'}
-                  </Text>
-                </View>
-                <View style={styles.pregnancyWeeks}>
-                  <Text style={styles.pregnancyWeeksNumber}>{pregnancyInfo?.semaines || 0}</Text>
-                  <Text style={styles.pregnancyWeeksLabel}>semaines</Text>
-                </View>
-              </View>
-
-              {pregnancyInfo && (
-                <View style={styles.pregnancyContent}>
-                  {/* Barre de progression */}
-                  <View style={styles.pregnancyProgressContainer}>
-                    <View style={styles.pregnancyProgressBar}>
-                      <View
-                        style={[
-                          styles.pregnancyProgressFill,
-                          { width: `${pregnancyInfo.pourcentage}%` }
-                        ]}
-                      />
-                    </View>
-                    <Text style={styles.pregnancyProgressText}>
-                      {Math.round(pregnancyInfo.pourcentage)}% accompli
-                    </Text>
-                  </View>
-
-                  {/* Statistiques */}
-                  <View style={styles.pregnancyStats}>
-                    <View style={styles.pregnancyStat}>
-                      <Text style={styles.pregnancyStatNumber}>{pregnancyInfo.jours}</Text>
-                      <Text style={styles.pregnancyStatLabel}>Jours écoulés</Text>
-                    </View>
-                    <View style={styles.pregnancyStat}>
-                      <Text style={styles.pregnancyStatNumber}>{pregnancyInfo.semainesRestantes}</Text>
-                      <Text style={styles.pregnancyStatLabel}>Semaines restantes</Text>
-                    </View>
-                    <View style={styles.pregnancyStat}>
-                      <Text style={styles.pregnancyStatNumber}>{pregnancyInfo.moisApprox}</Text>
-                      <Text style={styles.pregnancyStatLabel}>Mois environ</Text>
-                    </View>
-                  </View>
-
-                  {/* Actions rapides */}
-                  <View style={styles.pregnancyActions}>
-                    <Pressable style={styles.pregnancyButton}>
-                      <Ionicons name="calendar-outline" size={20} color="#F97316" />
-                      <Text style={styles.pregnancyButtonText}>Prochaine visite</Text>
-                    </Pressable>
-                    <Pressable style={styles.pregnancyButton}>
-                      <Ionicons name="fitness-outline" size={20} color="#F97316" />
-                      <Text style={styles.pregnancyButtonText}>Symptômes</Text>
-                    </Pressable>
-                  </View>
-                </View>
-              )}
-            </View>
-          );
-        })()}
-
-        {/* Bloc de suivi des règles pour les femmes */}
-        {userInfo.sexe === 'Femme' && userInfo.suiviRegles === 'Oui' && userInfo.isComplete && (() => {
-          const cycleInfo = getCycleInfo();
-          return (
-            <Animated.View
-              style={[
-                styles.cycleTrackingCard,
-                {
-                  opacity: cycleCardAnimation,
-                  transform: [
-                    {
-                      translateY: cycleCardAnimation.interpolate({
-                        inputRange: [0, 1],
-                        outputRange: [50, 0],
-                      }),
-                    },
-                    {
-                      scale: cycleCardAnimation.interpolate({
-                        inputRange: [0, 1],
-                        outputRange: [0.9, 1],
-                      }),
-                    },
-                  ],
-                }
-              ]}
-            >
-              <Animated.View
-                style={[
-                  styles.cycleHeader,
-                  {
-                    opacity: cycleCardAnimation,
-                    transform: [
-                      {
-                        translateX: cycleCardAnimation.interpolate({
-                          inputRange: [0, 1],
-                          outputRange: [-30, 0],
-                        }),
-                      },
-                    ],
-                  }
-                ]}
-              >
-                <Animated.View
-                  style={[
-                    styles.cycleIconContainer,
-                    {
-                      backgroundColor: cycleInfo?.couleurPhase + '20' || '#FCE7F3',
-                      transform: [{
-                        rotate: cycleCardAnimation.interpolate({
-                          inputRange: [0, 1],
-                          outputRange: ['0deg', '360deg'],
-                        })
-                      }]
-                    }
-                  ]}
-                >
-                  <Ionicons name="calendar-outline" size={24} color={cycleInfo?.couleurPhase || "#EC4899"} />
-                </Animated.View>
-                <View style={styles.cycleTitleContainer}>
-                  <Text style={styles.cycleTitle}>Suivi du Cycle Menstruel</Text>
-                  <Text style={styles.cycleSubtitle}>
-                    {cycleInfo ? `Phase: ${cycleInfo.phaseActuelle}` : 'Gardez une trace de votre cycle'}
-                  </Text>
-                </View>
-              </Animated.View>
-
-              <View style={styles.cycleContent}>
-                {cycleInfo && (
-                  <>
-                    <Animated.View
-                      style={[
-                        styles.cyclePhase,
-                        {
-                          transform: [{ scale: cyclePhaseAnimation }],
-                        }
-                      ]}
-                    >
-                      <Animated.Text
-                        style={[
-                          styles.cyclePhaseText,
-                          {
-                            backgroundColor: cycleInfo.couleurPhase,
-                            opacity: cycleCardAnimation,
-                          }
-                        ]}
-                      >
-                        {cycleInfo.phaseActuelle}
-                      </Animated.Text>
-                      <Animated.Text
-                        style={[
-                          styles.cyclePhaseDetail,
-                          {
-                            opacity: cycleCardAnimation,
-                          }
-                        ]}
-                      >
-                        Jour {cycleInfo.jourCycle} de votre cycle
-                      </Animated.Text>
-                      {cycleInfo.estEnPeriodeRegles && (
-                        <Animated.Text
-                          style={[
-                            styles.cyclePeriodAlert,
-                            {
-                              opacity: cycleCardAnimation,
-                            }
-                          ]}
-                        >
-                          {cycleInfo.joursReglesRestants > 0
-                            ? `Encore ${cycleInfo.joursReglesRestants} jour${cycleInfo.joursReglesRestants > 1 ? 's' : ''} de règles`
-                            : 'Dernier jour de règles'
-                          }
-                        </Animated.Text>
                       )}
-                    </Animated.View>
-
-                    <Animated.View
-                      style={[
-                        styles.cycleStats,
-                        {
-                          opacity: cycleStatsAnimation,
-                          transform: [
-                            {
-                              translateY: cycleStatsAnimation.interpolate({
-                                inputRange: [0, 1],
-                                outputRange: [30, 0],
-                              }),
-                            },
-                          ],
-                        }
-                      ]}
-                    >
-                      {[
-                        { number: cycleInfo.cycleMoyen, label: 'Jours de cycle' },
-                        { number: cycleInfo.joursRestants, label: 'Jours restants' },
-                        { number: cycleInfo.dureeRegles, label: 'Jours de règles' },
-                      ].map((stat, index) => (
-                        <Animated.View
-                          key={index}
-                          style={[
-                            styles.cycleStat,
-                            {
-                              opacity: cycleStatsAnimation,
-                              transform: [
-                                {
-                                  translateY: cycleStatsAnimation.interpolate({
-                                    inputRange: [0, 1],
-                                    outputRange: [20, 0],
-                                  }),
-                                },
-                              ],
-                            }
-                          ]}
-                        >
-                          <Animated.Text
-                            style={[
-                              styles.cycleStatNumber,
-                              {
-                                transform: [
-                                  {
-                                    scale: cycleStatsAnimation.interpolate({
-                                      inputRange: [0, 1],
-                                      outputRange: [0.5, 1],
-                                    }),
-                                  },
-                                ],
-                              }
-                            ]}
-                          >
-                            {stat.number}
-                          </Animated.Text>
-                          <Text style={styles.cycleStatLabel}>{stat.label}</Text>
-                        </Animated.View>
-                      ))}
-                    </Animated.View>
-
-                    {/* Timeline de la période fertile */}
-                    {cycleInfo && (
-                      <Animated.View
-                        style={[
-                          styles.fertilePeriodTimeline,
-                          {
-                            opacity: cycleStatsAnimation,
-                            transform: [
-                              {
-                                translateY: cycleStatsAnimation.interpolate({
-                                  inputRange: [0, 1],
-                                  outputRange: [20, 0],
-                                }),
-                              },
-                            ],
-                          }
-                        ]}
-                      >
-
-
-                        <View style={styles.fertileDaysContainer}>
-                          {cycleInfo.joursPeriodeFertileArray.map((jour) => {
-                            const isOvulationDay = jour === cycleInfo.jourOvulationExact;
-                            const isCurrentDay = cycleInfo.joursDepuisFinRegles === jour;
-                            const isPassed = cycleInfo.joursDepuisFinRegles > jour;
-                            const isFuture = cycleInfo.joursDepuisFinRegles < jour;
-
-                            return (
-                              <View key={jour} style={styles.fertileDayItem}>
-                                <Animated.View
-                                  style={[
-                                    styles.fertileDayPill,
-                                    isPassed && styles.fertileDayPillPassed,
-                                    isCurrentDay && styles.fertileDayPillActive,
-                                    isFuture && styles.fertileDayPillFuture,
-                                    isOvulationDay && styles.ovulationDayPill,
-                                    isOvulationDay && {
-                                      transform: [{ scale: ovulationDayAnimation }]
-                                    }
-                                  ]}
-                                >
-                                  <Text style={[
-                                    styles.fertileDayText,
-                                    isPassed && styles.fertileDayTextPassed,
-                                    isCurrentDay && styles.fertileDayTextActive,
-                                    isFuture && styles.fertileDayTextFuture,
-                                    isOvulationDay && styles.ovulationDayText
-                                  ]}>
-                                    {jour}
-                                  </Text>
-                                </Animated.View>
-                                {isOvulationDay && (
-                                  <Text style={styles.ovulationLabel}>Ovulation</Text>
-                                )}
-                              </View>
-                            );
-                          })}
-                        </View>
-
-                      </Animated.View>
-                    )}
-                  </>
+                    </View>
+                  </View>
                 )}
+              </View>
+            </View>
 
+            <TouchableOpacity
+              style={styles.aiChatButton}
+              onPress={() => navigation.navigate('Consultation')}
+            >
+              <LinearGradient
+                colors={['#8B5CF6', '#7C3AED']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 0 }}
+                style={styles.aiChatGradient}
+              >
+                <Ionicons name="chatbubbles" size={18} color="#fff" />
+                <Text style={styles.aiChatButtonText}>Discuter avec Dr. Esdras</Text>
+              </LinearGradient>
+            </TouchableOpacity>
+          </View>
+
+          {/* Bloc de suivi de grossesse pour les femmes enceintes */}
+          {
+            userInfo.sexe === 'Femme' && isPregnant() && (() => {
+              const pregnancyInfo = getPregnancyInfo();
+              return (
+                <View style={styles.pregnancyTrackingCard}>
+                  <View style={styles.pregnancyHeader}>
+                    <View style={styles.pregnancyIconContainer}>
+                      <Ionicons name="heart" size={24} color="#F97316" />
+                    </View>
+                    <View style={styles.pregnancyTitleContainer}>
+                      <Text style={styles.pregnancyTitle}>Suivi de Grossesse</Text>
+                      <Text style={styles.pregnancySubtitle}>
+                        {pregnancyInfo ? `${pregnancyInfo.trimestre}e trimestre • ${pregnancyInfo.semaines} semaines` : 'Félicitations pour votre grossesse !'}
+                      </Text>
+                    </View>
+                    <View style={styles.pregnancyWeeks}>
+                      <Text style={styles.pregnancyWeeksNumber}>{pregnancyInfo?.semaines || 0}</Text>
+                      <Text style={styles.pregnancyWeeksLabel}>semaines</Text>
+                    </View>
+                  </View>
+
+                  {pregnancyInfo && (
+                    <View style={styles.pregnancyContent}>
+                      {/* Barre de progression */}
+                      <View style={styles.pregnancyProgressContainer}>
+                        <View style={styles.pregnancyProgressBar}>
+                          <View
+                            style={[
+                              styles.pregnancyProgressFill,
+                              { width: `${pregnancyInfo.pourcentage}%` }
+                            ]}
+                          />
+                        </View>
+                        <Text style={styles.pregnancyProgressText}>
+                          {Math.round(pregnancyInfo.pourcentage)}% accompli
+                        </Text>
+                      </View>
+
+                      {/* Statistiques */}
+                      <View style={styles.pregnancyStats}>
+                        <View style={styles.pregnancyStat}>
+                          <Text style={styles.pregnancyStatNumber}>{pregnancyInfo.jours}</Text>
+                          <Text style={styles.pregnancyStatLabel}>Jours écoulés</Text>
+                        </View>
+                        <View style={styles.pregnancyStat}>
+                          <Text style={styles.pregnancyStatNumber}>{pregnancyInfo.semainesRestantes}</Text>
+                          <Text style={styles.pregnancyStatLabel}>Semaines restantes</Text>
+                        </View>
+                        <View style={styles.pregnancyStat}>
+                          <Text style={styles.pregnancyStatNumber}>{pregnancyInfo.moisApprox}</Text>
+                          <Text style={styles.pregnancyStatLabel}>Mois environ</Text>
+                        </View>
+                      </View>
+
+                      {/* Actions rapides */}
+                      <View style={styles.pregnancyActions}>
+                        <Pressable style={styles.pregnancyButton}>
+                          <Ionicons name="calendar-outline" size={20} color="#F97316" />
+                          <Text style={styles.pregnancyButtonText}>Prochaine visite</Text>
+                        </Pressable>
+                        <Pressable style={styles.pregnancyButton}>
+                          <Ionicons name="fitness-outline" size={20} color="#F97316" />
+                          <Text style={styles.pregnancyButtonText}>Symptômes</Text>
+                        </Pressable>
+                      </View>
+                    </View>
+                  )}
+                </View>
+              );
+            })()
+          }
+
+          {/* Bloc de suivi des règles pour les femmes */}
+          {
+            userInfo.sexe === 'Femme' && userInfo.suiviRegles === 'Oui' && userInfo.isComplete && (() => {
+              const cycleInfo = getCycleInfo();
+              return (
                 <Animated.View
                   style={[
-                    styles.cycleActions,
+                    styles.cycleTrackingCard,
                     {
-                      opacity: cycleButtonsAnimation,
+                      opacity: cycleCardAnimation,
                       transform: [
                         {
-                          translateY: cycleButtonsAnimation.interpolate({
+                          translateY: cycleCardAnimation.interpolate({
                             inputRange: [0, 1],
-                            outputRange: [40, 0],
+                            outputRange: [50, 0],
+                          }),
+                        },
+                        {
+                          scale: cycleCardAnimation.interpolate({
+                            inputRange: [0, 1],
+                            outputRange: [0.9, 1],
                           }),
                         },
                       ],
                     }
                   ]}
                 >
-                  <Pressable
-                    style={({ pressed }) => [
-                      styles.cycleButton,
+                  <Animated.View
+                    style={[
+                      styles.cycleHeader,
                       {
-                        transform: [{ scale: pressed ? 0.95 : 1 }],
+                        opacity: cycleCardAnimation,
+                        transform: [
+                          {
+                            translateX: cycleCardAnimation.interpolate({
+                              inputRange: [0, 1],
+                              outputRange: [-30, 0],
+                            }),
+                          },
+                        ],
                       }
                     ]}
                   >
-                    <Ionicons name="add-circle-outline" size={20} color="#EC4899" />
-                    <Text style={styles.cycleButtonText}>Marquer les règles</Text>
-                  </Pressable>
-                  <Pressable
-                    style={({ pressed }) => [
-                      styles.cycleButton,
-                      {
-                        transform: [{ scale: pressed ? 0.95 : 1 }],
-                      }
-                    ]}
-                  >
-                    <Ionicons name="heart-outline" size={20} color="#EC4899" />
-                    <Text style={styles.cycleButtonText}>Symptômes</Text>
-                  </Pressable>
+                    <Animated.View
+                      style={[
+                        styles.cycleIconContainer,
+                        {
+                          backgroundColor: cycleInfo?.couleurPhase + '20' || '#FCE7F3',
+                          transform: [{
+                            rotate: cycleCardAnimation.interpolate({
+                              inputRange: [0, 1],
+                              outputRange: ['0deg', '360deg'],
+                            })
+                          }]
+                        }
+                      ]}
+                    >
+                      <Ionicons name="calendar-outline" size={24} color={cycleInfo?.couleurPhase || "#EC4899"} />
+                    </Animated.View>
+                    <View style={styles.cycleTitleContainer}>
+                      <Text style={styles.cycleTitle}>Suivi du Cycle Menstruel</Text>
+                      <Text style={styles.cycleSubtitle}>
+                        {cycleInfo ? `Phase: ${cycleInfo.phaseActuelle}` : 'Gardez une trace de votre cycle'}
+                      </Text>
+                    </View>
+                  </Animated.View>
+
+                  <View style={styles.cycleContent}>
+                    {cycleInfo && (
+                      <>
+                        <Animated.View
+                          style={[
+                            styles.cyclePhase,
+                            {
+                              transform: [{ scale: cyclePhaseAnimation }],
+                            }
+                          ]}
+                        >
+                          <Animated.Text
+                            style={[
+                              styles.cyclePhaseText,
+                              {
+                                backgroundColor: cycleInfo.couleurPhase,
+                                opacity: cycleCardAnimation,
+                              }
+                            ]}
+                          >
+                            {cycleInfo.phaseActuelle}
+                          </Animated.Text>
+                          <Animated.Text
+                            style={[
+                              styles.cyclePhaseDetail,
+                              {
+                                opacity: cycleCardAnimation,
+                              }
+                            ]}
+                          >
+                            Jour {cycleInfo.jourCycle} de votre cycle
+                          </Animated.Text>
+                          {cycleInfo.estEnPeriodeRegles && (
+                            <Animated.Text
+                              style={[
+                                styles.cyclePeriodAlert,
+                                {
+                                  opacity: cycleCardAnimation,
+                                }
+                              ]}
+                            >
+                              {cycleInfo.joursReglesRestants > 0
+                                ? `Encore ${cycleInfo.joursReglesRestants} jour${cycleInfo.joursReglesRestants > 1 ? 's' : ''} de règles`
+                                : 'Dernier jour de règles'
+                              }
+                            </Animated.Text>
+                          )}
+                        </Animated.View>
+
+                        <Animated.View
+                          style={[
+                            styles.cycleStats,
+                            {
+                              opacity: cycleStatsAnimation,
+                              transform: [
+                                {
+                                  translateY: cycleStatsAnimation.interpolate({
+                                    inputRange: [0, 1],
+                                    outputRange: [30, 0],
+                                  }),
+                                },
+                              ],
+                            }
+                          ]}
+                        >
+                          {[
+                            { number: cycleInfo.cycleMoyen, label: 'Jours de cycle' },
+                            { number: cycleInfo.joursRestants, label: 'Jours restants' },
+                            { number: cycleInfo.dureeRegles, label: 'Jours de règles' },
+                          ].map((stat, index) => (
+                            <Animated.View
+                              key={index}
+                              style={[
+                                styles.cycleStat,
+                                {
+                                  opacity: cycleStatsAnimation,
+                                  transform: [
+                                    {
+                                      translateY: cycleStatsAnimation.interpolate({
+                                        inputRange: [0, 1],
+                                        outputRange: [20, 0],
+                                      }),
+                                    },
+                                  ],
+                                }
+                              ]}
+                            >
+                              <Animated.Text
+                                style={[
+                                  styles.cycleStatNumber,
+                                  {
+                                    transform: [
+                                      {
+                                        scale: cycleStatsAnimation.interpolate({
+                                          inputRange: [0, 1],
+                                          outputRange: [0.5, 1],
+                                        }),
+                                      },
+                                    ],
+                                  }
+                                ]}
+                              >
+                                {stat.number}
+                              </Animated.Text>
+                              <Text style={styles.cycleStatLabel}>{stat.label}</Text>
+                            </Animated.View>
+                          ))}
+                        </Animated.View>
+
+                        {/* Timeline de la période fertile */}
+                        {cycleInfo && (
+                          <Animated.View
+                            style={[
+                              styles.fertilePeriodTimeline,
+                              {
+                                opacity: cycleStatsAnimation,
+                                transform: [
+                                  {
+                                    translateY: cycleStatsAnimation.interpolate({
+                                      inputRange: [0, 1],
+                                      outputRange: [20, 0],
+                                    }),
+                                  },
+                                ],
+                              }
+                            ]}
+                          >
+
+
+                            <View style={styles.fertileDaysContainer}>
+                              {cycleInfo.joursPeriodeFertileArray.map((jour) => {
+                                const isOvulationDay = jour === cycleInfo.jourOvulationExact;
+                                const isCurrentDay = cycleInfo.joursDepuisFinRegles === jour;
+                                const isPassed = cycleInfo.joursDepuisFinRegles > jour;
+                                const isFuture = cycleInfo.joursDepuisFinRegles < jour;
+
+                                return (
+                                  <View key={jour} style={styles.fertileDayItem}>
+                                    <Animated.View
+                                      style={[
+                                        styles.fertileDayPill,
+                                        isPassed && styles.fertileDayPillPassed,
+                                        isCurrentDay && styles.fertileDayPillActive,
+                                        isFuture && styles.fertileDayPillFuture,
+                                        isOvulationDay && styles.ovulationDayPill,
+                                        isOvulationDay && {
+                                          transform: [{ scale: ovulationDayAnimation }]
+                                        }
+                                      ]}
+                                    >
+                                      <Text style={[
+                                        styles.fertileDayText,
+                                        isPassed && styles.fertileDayTextPassed,
+                                        isCurrentDay && styles.fertileDayTextActive,
+                                        isFuture && styles.fertileDayTextFuture,
+                                        isOvulationDay && styles.ovulationDayText
+                                      ]}>
+                                        {jour}
+                                      </Text>
+                                    </Animated.View>
+                                    {isOvulationDay && (
+                                      <Text style={styles.ovulationLabel}>Ovulation</Text>
+                                    )}
+                                  </View>
+                                );
+                              })}
+                            </View>
+
+                          </Animated.View>
+                        )}
+                      </>
+                    )}
+
+                    <Animated.View
+                      style={[
+                        styles.cycleActions,
+                        {
+                          opacity: cycleButtonsAnimation,
+                          transform: [
+                            {
+                              translateY: cycleButtonsAnimation.interpolate({
+                                inputRange: [0, 1],
+                                outputRange: [40, 0],
+                              }),
+                            },
+                          ],
+                        }
+                      ]}
+                    >
+                      <Pressable
+                        style={({ pressed }) => [
+                          styles.cycleButton,
+                          {
+                            transform: [{ scale: pressed ? 0.95 : 1 }],
+                          }
+                        ]}
+                      >
+                        <Ionicons name="add-circle-outline" size={20} color="#EC4899" />
+                        <Text style={styles.cycleButtonText}>Marquer les règles</Text>
+                      </Pressable>
+                      <Pressable
+                        style={({ pressed }) => [
+                          styles.cycleButton,
+                          {
+                            transform: [{ scale: pressed ? 0.95 : 1 }],
+                          }
+                        ]}
+                      >
+                        <Ionicons name="heart-outline" size={20} color="#EC4899" />
+                        <Text style={styles.cycleButtonText}>Symptômes</Text>
+                      </Pressable>
+                    </Animated.View>
+                  </View>
                 </Animated.View>
+              );
+            })()
+          }
+
+          {/* IMC Pro Card */}
+          <View style={styles.imcCard}>
+            <View style={styles.imcHeader}>
+              <View>
+                <Text style={styles.imcLabel}>IMC (Indice de Masse Corporelle)</Text>
+                <Text style={[styles.imcValue, { color: getImcColor() }]}>
+                  {imc > 0 ? imc.toFixed(1) : '--.-'}
+                </Text>
               </View>
-            </Animated.View>
-          );
-        })()}
+              <View style={[styles.imcBadge, { backgroundColor: getImcColor() + '20' }]}>
+                <Text style={[styles.imcBadgeText, { color: getImcColor() }]}>{getImcLabel()}</Text>
+              </View>
+            </View>
 
-        {/* IMC Pro Card */}
-        <View style={styles.imcCard}>
-          <View style={styles.imcHeader}>
-            <View>
-              <Text style={styles.imcLabel}>IMC (Indice de Masse Corporelle)</Text>
-              <Text style={[styles.imcValue, { color: getImcColor() }]}>
-                {imc > 0 ? imc.toFixed(1) : '--.-'}
-              </Text>
+            {/* Jauge Visuelle */}
+            <View style={{ marginTop: 8, marginBottom: 8 }}>
+              <View style={{ flexDirection: 'row', height: 8, borderRadius: 4, overflow: 'hidden', width: '100%' }}>
+                <View style={{ flex: 18.5, backgroundColor: '#3B82F6', marginRight: 1 }} />
+                <View style={{ flex: 6.5, backgroundColor: '#10B981', marginRight: 1 }} />
+                <View style={{ flex: 5, backgroundColor: '#F59E0B', marginRight: 1 }} />
+                <View style={{ flex: 10, backgroundColor: '#EF4444' }} />
+              </View>
+              {/* Curseur */}
+              {imc > 0 && (
+                <View style={{
+                  position: 'absolute',
+                  left: `${Math.min(98, Math.max(0, (imc / 40) * 100))}%`, // 40 as max scale
+                  top: -4,
+                  bottom: -4,
+                  width: 4,
+                  borderRadius: 2,
+                  backgroundColor: '#1F2937',
+                  borderWidth: 1,
+                  borderColor: '#fff'
+                }} />
+              )}
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 4 }}>
+                <Text style={{ fontSize: 10, color: '#9CA3AF' }}>0</Text>
+                <Text style={{ fontSize: 10, color: '#9CA3AF', paddingRight: '15%' }}>25</Text>
+                <Text style={{ fontSize: 10, color: '#9CA3AF' }}>40+</Text>
+              </View>
             </View>
-            <View style={[styles.imcBadge, { backgroundColor: getImcColor() + '20' }]}>
-              <Text style={[styles.imcBadgeText, { color: getImcColor() }]}>{getImcLabel()}</Text>
-            </View>
+
+            <Text style={{ fontSize: 13, color: '#6B7280', marginTop: 8, lineHeight: 20 }}>
+              {getImcLabel() === 'Normal'
+                ? "Excellent ! Votre poids est adapté à votre taille."
+                : getImcLabel() === 'Underweight'
+                  ? "Votre poids est un peu faible par rapport à votre taille."
+                  : "Un suivi régulier de votre poids est recommandé."}
+            </Text>
           </View>
 
-          {/* Jauge Visuelle */}
-          <View style={{ marginTop: 8, marginBottom: 8 }}>
-            <View style={{ flexDirection: 'row', height: 8, borderRadius: 4, overflow: 'hidden', width: '100%' }}>
-              <View style={{ flex: 18.5, backgroundColor: '#3B82F6', marginRight: 1 }} />
-              <View style={{ flex: 6.5, backgroundColor: '#10B981', marginRight: 1 }} />
-              <View style={{ flex: 5, backgroundColor: '#F59E0B', marginRight: 1 }} />
-              <View style={{ flex: 10, backgroundColor: '#EF4444' }} />
-            </View>
-            {/* Curseur */}
-            {imc > 0 && (
-              <View style={{
-                position: 'absolute',
-                left: `${Math.min(98, Math.max(0, (imc / 40) * 100))}%`, // 40 as max scale
-                top: -4,
-                bottom: -4,
-                width: 4,
-                borderRadius: 2,
-                backgroundColor: '#1F2937',
-                borderWidth: 1,
-                borderColor: '#fff'
-              }} />
-            )}
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 4 }}>
-              <Text style={{ fontSize: 10, color: '#9CA3AF' }}>0</Text>
-              <Text style={{ fontSize: 10, color: '#9CA3AF', paddingRight: '15%' }}>25</Text>
-              <Text style={{ fontSize: 10, color: '#9CA3AF' }}>40+</Text>
-            </View>
-          </View>
-
-          <Text style={{ fontSize: 13, color: '#6B7280', marginTop: 8, lineHeight: 20 }}>
-            {getImcLabel() === 'Normal'
-              ? "Excellent ! Votre poids est adapté à votre taille."
-              : getImcLabel() === 'Underweight'
-                ? "Votre poids est un peu faible par rapport à votre taille."
-                : "Un suivi régulier de votre poids est recommandé."}
-          </Text>
-        </View>
-
-        {/* Consultation */}
-        <Pressable
-          style={({ pressed }) => [{ opacity: pressed ? 0.8 : 1 }]}
-          onPress={() => navigation.navigate('Consultation')}
-        >
-          <LinearGradient
-            colors={['#238f89ff', '#034b42ff']} // De la couleur principale à une teinte plus foncée
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 0 }}
-            style={[styles.startButton, { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }]}
+          {/* Consultation */}
+          <Pressable
+            style={({ pressed }) => [{ opacity: pressed ? 0.8 : 1 }]}
+            onPress={() => navigation.navigate('Consultation')}
           >
-            <View>
-              <Text style={styles.startText}>
-                <Ionicons name="chatbubbles-outline" size={24} color="#fff" /> Consultation en ligne
-              </Text>
-              <Text style={styles.startSubText}>
-                Consultation avec un médecin en ligne
-              </Text>
+            <LinearGradient
+              colors={['#238f89ff', '#034b42ff']} // De la couleur principale à une teinte plus foncée
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 0 }}
+              style={[styles.startButton, { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }]}
+            >
+              <View>
+                <Text style={styles.startText}>
+                  <Ionicons name="chatbubbles-outline" size={24} color="#fff" /> Consultation et RDV
+                </Text>
+                <Text style={styles.startSubText}>
+                  Consultation avec un médecin en ligne
+                </Text>
+              </View>
+              <Ionicons name="arrow-forward" size={24} color="#fff" />
+            </LinearGradient>
+          </Pressable>
+
+          {/* Vitalia Light Unlock Button */}
+          <Pressable
+            style={({ pressed }) => [{ opacity: pressed ? 0.8 : 1 }]}
+            onPress={() => navigation.navigate('Constantes')}
+          >
+            <LinearGradient
+              colors={['#8B5CF6', '#7C3AED']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 0 }}
+              style={[styles.startButton, { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 16 }]}
+            >
+              <View>
+                <Text style={styles.startText}>
+                  <Ionicons name="lock-open-outline" size={24} color="#fff" /> Vitalia Light
+                </Text>
+                <Text style={styles.startSubText}>
+                  Débloquer le suivi Vitalia Light
+                </Text>
+              </View>
+              <Ionicons name="arrow-forward" size={24} color="#fff" />
+            </LinearGradient>
+          </Pressable>
+
+          {/* Menu Section */}
+          <View style={styles.learningSection}>
+            <Text style={styles.learningTitle}>Dossier médical</Text>
+
+            {/* Cardiovascular Risk Block */}
+            {cardioRisk && (
+              <View style={{ backgroundColor: cardioRisk === 'high' ? '#FEF2F2' : cardioRisk === 'moderate' ? '#FFFBEB' : '#F0FDF4', borderRadius: 16, padding: 16, marginBottom: 16, borderWidth: 1, borderColor: cardioRisk === 'high' ? '#FEE2E2' : cardioRisk === 'moderate' ? '#FEF3C7' : '#DCFCE7', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                <Text style={{ fontSize: 14, fontWeight: '700', color: cardioRisk === 'high' ? '#991B1B' : cardioRisk === 'moderate' ? '#92400E' : '#166534' }}>Risque Cardio :</Text>
+                <Text style={{ fontSize: 16, fontWeight: '900', color: cardioRisk === 'high' ? '#EF4444' : cardioRisk === 'moderate' ? '#F59E0B' : '#10B981' }}>
+                  {cardioRisk === 'high' ? 'Élevé' : cardioRisk === 'moderate' ? 'Modéré' : 'Faible'}
+                </Text>
+              </View>
+            )}
+
+            <View style={styles.learningGrid}>
+              {([
+                {
+                  icon: 'shield-checkmark-outline',
+                  title: 'Protection',
+                  desc: 'Dépistage & Symptômes',
+                  route: 'PreventionHome' as keyof RootStackParamList,
+                },
+                {
+                  icon: 'document-text-outline',
+                  title: 'Ordonnance',
+                  desc: 'Suivi des ordonnances',
+                  route: 'Ordonnance' as keyof RootStackParamList,
+                },
+                {
+                  icon: 'woman-outline',
+                  title: 'Grossesse et Cycle',
+                  desc: 'Suivi de grossesse & cycle',
+                  route: 'Grossesse' as keyof RootStackParamList,
+                },
+                {
+                  icon: 'medkit-outline',
+                  title: 'Traitement',
+                  desc: 'Suivi des traitements',
+                  route: 'Traitement' as keyof RootStackParamList,
+                },
+                {
+                  icon: 'clipboard-outline',
+                  title: 'Antécédents',
+                  desc: 'Suivi des antécédents',
+                  route: 'Antecedent' as keyof RootStackParamList,
+                },
+                {
+                  icon: 'medical-outline',
+                  title: 'Carnet médical',
+                  desc: 'Carnet de santé',
+                  route: 'Vaccin' as keyof RootStackParamList,
+                },
+              ] as Array<{ icon: any; title: string; desc: string; route?: keyof RootStackParamList }>).map((item, index) => (
+                <TouchableOpacity key={index} style={styles.learningCard} activeOpacity={0.9} onPress={() => item.route && navigation.navigate(item.route as any)}>
+                  <LinearGradient
+                    colors={["#51ada9ff", "#065c52ff"]}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 1 }}
+                    style={styles.learningCardGradient}
+                  >
+                    <Ionicons name={item.icon as any} size={32} color="#fff" />
+                    <Text style={styles.learningCardTitle}>{item.title}</Text>
+                    <Text style={styles.learningCardSubtitle}>{item.desc}</Text>
+                  </LinearGradient>
+                </TouchableOpacity>
+              ))}
             </View>
-            <Ionicons name="arrow-forward" size={24} color="#fff" />
-          </LinearGradient>
-        </Pressable>
-
-        {/* Menu Section */}
-        <View style={styles.learningSection}>
-          <Text style={styles.learningTitle}>Dossier médical</Text>
-          <View style={styles.learningGrid}>
-            {([
-              {
-                icon: 'medkit-outline',
-                title: 'Traitement',
-                desc: 'Suivi des traitements',
-                route: 'Traitement' as keyof RootStackParamList,
-              },
-              {
-                icon: 'document-text-outline',
-                title: 'Ordonnance',
-                desc: 'Suivi des ordonnances',
-                route: 'Ordonnance' as keyof RootStackParamList,
-              },
-              {
-                icon: 'woman-outline',
-                title: 'Grossesse',
-                desc: 'Suivi de grossesses',
-                route: 'Grossesse' as keyof RootStackParamList,
-              },
-              {
-                icon: 'clipboard-outline',
-                title: 'Antécédent',
-                desc: 'Suivi des antécédents',
-                route: 'Antecedent' as keyof RootStackParamList,
-              },
-              { icon: 'heart-outline', title: 'Santé', desc: 'Historique santé' },
-              {
-                icon: 'medical-outline',
-                title: 'Vaccin',
-                desc: 'Carnet de vaccin',
-                route: 'Vaccin' as keyof RootStackParamList,
-              },
-            ] as Array<{ icon: any; title: string; desc: string; route?: keyof RootStackParamList }>).map((item, index) => (
-              <TouchableOpacity key={index} style={styles.learningCard} activeOpacity={0.9} onPress={() => item.route && navigation.navigate(item.route as any)}>
-                <LinearGradient
-                  colors={["#51ada9ff", "#065c52ff"]}
-                  start={{ x: 0, y: 0 }}
-                  end={{ x: 1, y: 1 }}
-                  style={styles.learningCardGradient}
-                >
-                  <Ionicons name={item.icon as any} size={32} color="#fff" />
-                  <Text style={styles.learningCardTitle}>{item.title}</Text>
-                  <Text style={styles.learningCardSubtitle}>{item.desc}</Text>
-                </LinearGradient>
-              </TouchableOpacity>
-            ))}
           </View>
-        </View>
-      </ScrollView>
+        </ScrollView >
+      </KeyboardAvoidingView>
+      {/* Bottom Nav - Refined & Premium */}
+      {
+        !isKeyboardVisible && (
+          <View style={styles.bottomNav}>
+            <Pressable
+              onPress={() => navigation.navigate('Home')}
+              style={styles.navButton}
+            >
+              <View style={[styles.navIconContainer, { backgroundColor: '#F0FDF4' }]}>
+                <Ionicons name="home" size={20} color="#059669" />
+              </View>
+              <Text style={[styles.navItem, { color: '#059669', fontWeight: '700' }]}>
+                Accueil
+              </Text>
+            </Pressable>
 
-      {/* Bottom Nav */}
-      <View style={styles.bottomNav}>
-        <Pressable
-          onPress={() => navigation.navigate('Home')}
-          style={styles.navButton}
-        >
-          <Ionicons name="home" size={20} color="#039790" />
-          <Text style={[styles.navItem, { color: '#039790', fontWeight: 'bold' }]}>
-            Home
-          </Text>
-        </Pressable>
-        <Pressable
-          onPress={() => navigation.navigate('Plan')}
-          style={styles.navButton}
-        >
-          <Ionicons name="ribbon-outline" size={20} color="#6B7280" />
-          <Text style={styles.navItem}>Plans</Text>
-        </Pressable>
-        <Pressable
-          onPress={() => navigation.navigate('Pharmacie')}
-          style={styles.navButton}
-        >
-          <Ionicons name="medkit-outline" size={20} color="#6B7280" />
-          <Text style={styles.navItem}>Pharma</Text>
-        </Pressable>
-        <Pressable
-          onPress={() => navigation.navigate('Wallet')}
-          style={styles.navButton}
-        >
-          <Ionicons name="card-outline" size={20} color="#6B7280" />
-          <Text style={styles.navItem}>Wallet</Text>
-        </Pressable>
-      </View>
-    </SafeAreaView>
+            <Pressable
+              onPress={() => navigation.navigate('Plan')}
+              style={styles.navButton}
+            >
+              <Ionicons name="calendar-outline" size={22} color="#64748B" />
+              <Text style={styles.navItem}>Suivi</Text>
+            </Pressable>
+
+            <Pressable
+              onPress={() => navigation.navigate('Pharmacie')}
+              style={styles.navButton}
+            >
+              <Ionicons name="medical-outline" size={22} color="#64748B" />
+              <Text style={styles.navItem}>Pharma</Text>
+            </Pressable>
+
+            <Pressable
+              onPress={() => navigation.navigate('Deposit')}
+              style={styles.navButton}
+            >
+              <Ionicons name="wallet-outline" size={22} color="#64748B" />
+              <Text style={styles.navItem}>Compte</Text>
+            </Pressable>
+          </View>
+        )
+      }
+    </SafeAreaView >
   );
 };
 
@@ -1606,7 +1769,6 @@ export default HomeScreen;
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#FFFFFF',
     paddingHorizontal: 24,
   },
   header: {
@@ -1818,12 +1980,24 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   bottomNav: {
+    position: 'absolute',
+    bottom: 20,
+    left: 16,
+    right: 16,
+    height: 75,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 32,
     flexDirection: 'row',
-    justifyContent: 'space-around',
-    paddingVertical: 16,
-    borderTopWidth: 1,
-    borderColor: '#eef1f5ff',
-    backgroundColor: '#FFF',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.1,
+    shadowRadius: 10,
+    elevation: 10,
+    borderWidth: 1,
+    borderColor: '#F1F5F9',
+    paddingHorizontal: 30,
   },
   navButton: {
     alignItems: 'center',
@@ -2375,10 +2549,145 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     gap: 4,
   },
+  userName: {
+    fontSize: 22,
+    fontWeight: '800',
+    color: '#0F172A',
+    letterSpacing: -0.5,
+  },
+  headerIconButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    backgroundColor: '#F8FAFC',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: '#F1F5F9',
+  },
+  sectionHeading: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#64748B',
+    letterSpacing: 1.5,
+    textTransform: 'uppercase',
+  },
+  miniProgressBar: {
+    width: '100%',
+    height: 6,
+    backgroundColor: '#F1F5F9',
+    borderRadius: 3,
+    marginTop: 8,
+    position: 'relative',
+    overflow: 'hidden',
+  },
+  miniProgressFill: {
+    height: '100%',
+    borderRadius: 3,
+  },
+  miniProgressIndicator: {
+    position: 'absolute',
+    width: 4,
+    height: '100%',
+    borderRadius: 2,
+    top: 0,
+  },
+  aiMessageBubble: {
+    backgroundColor: '#fff',
+    borderRadius: 16,
+    padding: 16,
+    marginTop: 12,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    ...Platform.select({
+      ios: { shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 4 },
+      android: { elevation: 2 },
+    }),
+  },
+  aiInteractions: {
+    marginTop: 16,
+  },
+  chipsScroll: {
+    marginBottom: 12,
+  },
+  chipsContainer: {
+    gap: 8,
+    paddingRight: 16,
+  },
+  chip: {
+    backgroundColor: '#F1F5F9',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  chipText: {
+    fontSize: 13,
+    color: '#475569',
+    fontWeight: '600',
+  },
+  bubbleInputWrapper: {
+    marginTop: 8,
+  },
+  bubbleInputContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F8FAFC',
+    borderRadius: 24,
+    paddingLeft: 20,
+    paddingRight: 6,
+    paddingVertical: 6,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  bubbleSendButton: {
+    marginLeft: 8,
+  },
+  sendIconGradient: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  aiChatButton: {
+    marginTop: 16,
+    borderRadius: 14,
+    overflow: 'hidden',
+  },
+  aiChatGradient: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 14,
+    gap: 8,
+  },
+  aiChatButtonText: {
+    color: '#fff',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  navIconContainer: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 4,
+  },
+  skipLink: {
+    paddingVertical: 12,
+    alignItems: 'center',
+  },
+  skipLinkText: {
+    fontSize: 14,
+    color: '#94A3B8',
+    fontWeight: '600',
+  },
   aiBadgeText: {
     color: '#fff',
     fontSize: 10,
     fontWeight: '800',
   },
-
 });

@@ -7,6 +7,7 @@ import { RootStackParamList } from '../navigation/types';
 import { LinearGradient } from 'expo-linear-gradient';
 import { PharmacyService } from '../services/PharmacyService';
 import { Pharmacy } from '../types';
+import { BackgroundOrbs } from '../components/BackgroundOrbs'; // Import BackgroundOrbs
 import { Toast } from '../components/Toast'; // Import Toast
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Pharmacie'>;
@@ -45,37 +46,38 @@ const getCommuneColor = (commune: string) => {
 
 const DerniereOrdonnance = ({ ordonnance, onPress }: { ordonnance: any; onPress: () => void }) => {
   return (
-    <Pressable style={styles.ordCard} onPress={onPress}>
+    <Pressable style={({ pressed }) => [styles.ordCard, pressed && { transform: [{ scale: 0.98 }] }]} onPress={onPress}>
+      <LinearGradient
+        colors={['#FFFFFF', '#F8FAFC']}
+        style={StyleSheet.absoluteFillObject}
+      />
+
       <View style={styles.ordHeader}>
-        <Ionicons name="document-text-outline" size={24} color="#333" />
-        <Text style={styles.ordTitle}>Ordonnance</Text>
+        <View style={[styles.iconBox, { backgroundColor: '#F0FDFA' }]}>
+          <Ionicons name="document-text" size={24} color="#039790" />
+        </View>
+        <View style={{ flex: 1, marginLeft: 12 }}>
+          <Text style={styles.ordTitle}>Dernière Ordonnance</Text>
+          <Text style={styles.ordSubtitle}>{ordonnance.date} • {ordonnance.medecin}</Text>
+        </View>
         <View
           style={[
             styles.ordStatusBadge,
-            { backgroundColor: etatColor[ordonnance.etat as Etat] },
+            { backgroundColor: etatColor[ordonnance.etat as Etat] + '20' },
           ]}
         >
-          <Text style={styles.ordStatusText}>
+          <Text style={[styles.ordStatusText, { color: etatColor[ordonnance.etat as Etat] }]}>
             {etatLabel[ordonnance.etat as Etat]}
           </Text>
         </View>
       </View>
 
-      <View style={styles.ordRow}>
-        <Text style={styles.ordLabel}>Date :</Text>
-        <Text style={styles.ordValue}>{ordonnance.date}</Text>
-      </View>
-      <View style={styles.ordRow}>
-        <Text style={styles.ordLabel}>Médecin :</Text>
-        <Text style={styles.ordValue}>{ordonnance.medecin}</Text>
-      </View>
-      <View style={styles.ordRow}>
-        <Text style={styles.ordLabel}>Nb. médoc :</Text>
-        <Text style={styles.ordValue}>{ordonnance.nbMedicaments}</Text>
-      </View>
-
-      <View style={styles.chevron}>
-        <Ionicons name="chevron-forward" size={20} color="#999" />
+      <View style={styles.ordFooter}>
+        <View style={styles.pillTag}>
+          <Ionicons name="medkit-outline" size={14} color="#64748B" />
+          <Text style={styles.pillText}>{ordonnance.nbMedicaments} médicaments</Text>
+        </View>
+        <Ionicons name="chevron-forward" size={20} color="#CBD5E1" />
       </View>
     </Pressable>
   );
@@ -99,7 +101,6 @@ const PharmacieScreen = ({ navigation }: Props) => {
 
     const lastOrd = await PharmacyService.getLastOrdonnance();
     if (lastOrd) {
-      // Adapt DB object to UI component expectation for now
       setCurrentOrdonnance({
         id: lastOrd.id,
         code: lastOrd.code_ordonnance,
@@ -113,7 +114,6 @@ const PharmacieScreen = ({ navigation }: Props) => {
   };
 
   const loadPharmacies = async () => {
-    // Re-use loadData logic or separate if needed
     const result = await PharmacyService.getAllPharmacies();
     setPharmacies(result);
   }
@@ -165,10 +165,9 @@ const PharmacieScreen = ({ navigation }: Props) => {
     for (const pharmaId of pharmaciesSelectionnees) {
       const pharma = pharmacies.find(p => p.id === pharmaId);
       if (pharma) {
-        // Envoi uniquement des codes. Le détail sera géré côté pharmacie.
         const success = await PharmacyService.createDemandePrix(
-          currentOrdonnance.code, // Code Ordonnance
-          pharma.code_pharmacie   // Code Pharmacie
+          currentOrdonnance.code,
+          pharma.code_pharmacie
         );
         if (success) successCount++;
       }
@@ -183,131 +182,140 @@ const PharmacieScreen = ({ navigation }: Props) => {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 70 }}>
+    <View style={styles.container}>
+      <BackgroundOrbs />
 
-        <Text style={styles.screenTitle}> <Ionicons name="medical" size={24} color="#039790" style={{ marginRight: 8 }} /> Pharmacie</Text>
+      <SafeAreaView style={{ flex: 1 }}>
+        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 100, paddingTop: 10 }}>
 
-        {currentOrdonnance && (
-          <DerniereOrdonnance
-            ordonnance={currentOrdonnance}
-            onPress={() => navigation.navigate('DetailOrdonnance', { id: currentOrdonnance.id })}
-          />
-        )}
+          <Text style={styles.screenTitle}>Pharmacie</Text>
 
-        {/* Search Bar */}
-        <View style={styles.searchContainer}>
-          <Ionicons name="search" size={20} color="#6B7280" style={styles.searchIcon} />
-          <TextInput
-            style={styles.searchInput}
-            placeholder="Rechercher une pharmacie (nom, commune)..."
-            value={searchQuery}
-            onChangeText={handleSearch}
-            placeholderTextColor="#9CA3AF"
-          />
+          {currentOrdonnance && (
+            <DerniereOrdonnance
+              ordonnance={currentOrdonnance}
+              onPress={() => navigation.navigate('DetailOrdonnance', { id: currentOrdonnance.id })}
+            />
+          )}
+
+          {/* Search Bar Floating */}
+          <View style={styles.searchContainer}>
+            <Ionicons name="search" size={20} color="#94A3B8" style={styles.searchIcon} />
+            <TextInput
+              style={styles.searchInput}
+              placeholder="Rechercher une pharmacie..."
+              value={searchQuery}
+              onChangeText={handleSearch}
+              placeholderTextColor="#94A3B8"
+            />
+          </View>
+
+          <Pressable onPress={envoyerDemande} style={({ pressed }) => [styles.askPriceButtonContainer, pressed && { opacity: 0.9 }]}>
+            <LinearGradient
+              colors={['#039790', '#02665E']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={styles.askPriceButton}
+            >
+              <Ionicons
+                name="send"
+                size={18}
+                color="#fff"
+                style={{ marginRight: 8 }}
+              />
+              <Text style={styles.askPriceText}>
+                Envoyer demande de prix
+                {pharmaciesSelectionnees.length > 0 ? ` (${pharmaciesSelectionnees.length})` : ''}
+              </Text>
+            </LinearGradient>
+          </Pressable>
+
+
+          <Text style={styles.sectionTitle}>Pharmacies disponibles</Text>
+
+          {loading ? (
+            <ActivityIndicator size="large" color="#039790" style={{ marginTop: 20 }} />
+          ) : (
+            <View style={styles.pharmacieList}>
+              {pharmacies.length === 0 ? (
+                <Text style={styles.emptyText}>Aucune pharmacie trouvée.</Text>
+              ) : (
+                pharmacies.map(pharma => {
+                  const isSelected = pharmaciesSelectionnees.includes(pharma.id);
+                  return (
+                    <Pressable
+                      key={pharma.id}
+                      onPress={() => togglePharmacieSelection(pharma.id)}
+                      style={[
+                        styles.pharmaItem,
+                        isSelected && styles.pharmaItemSelected
+                      ]}
+                    >
+                      <View style={[styles.pharmaIcon, { backgroundColor: getCommuneColor(pharma.commune) + '15' }]}>
+                        <Ionicons
+                          name="medkit"
+                          size={24}
+                          color={getCommuneColor(pharma.commune)}
+                        />
+                      </View>
+
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.pharmaName}>{pharma.designation}</Text>
+                        <View style={styles.pharmaLocation}>
+                          <Ionicons name="location-sharp" size={12} color="#64748B" />
+                          <Text style={styles.pharmaCity}>{pharma.commune} - {pharma.quartier}</Text>
+                        </View>
+                      </View>
+
+                      {isSelected ? (
+                        <View style={styles.checkCircleSelected}>
+                          <Ionicons name="checkmark" size={16} color="#FFF" />
+                        </View>
+                      ) : (
+                        <View style={styles.checkCircle} />
+                      )}
+                    </Pressable>
+                  );
+                })
+              )}
+            </View>
+          )}
+        </ScrollView>
+
+        <View style={styles.bottomNav}>
+          <Pressable onPress={async () => {
+            const demandes = await PharmacyService.getAllDemandes();
+            alert(`Debug DB: ${demandes.length} demandes`);
+          }} style={styles.debugBtn}>
+            <Ionicons name="bug" size={12} color="#FFF" />
+          </Pressable>
+
+          <Pressable onPress={() => navigation.navigate('Home')} style={styles.navButton}>
+            <Ionicons name="home-outline" size={20} color="#6B7280" />
+            <Text style={styles.navItem}>Home</Text>
+          </Pressable>
+          <Pressable onPress={() => navigation.navigate('Plan')} style={styles.navButton}>
+            <Ionicons name="ribbon-outline" size={20} color="#6B7280" />
+            <Text style={styles.navItem}>Plan</Text>
+          </Pressable>
+          <Pressable onPress={() => navigation.navigate('Pharmacie')} style={styles.navButton}>
+            <Ionicons name="medkit-outline" size={20} color="#039790" />
+            <Text style={[styles.navItem, { color: '#039790', fontWeight: 'bold' }]}>Pharma</Text>
+          </Pressable>
+          <Pressable onPress={() => navigation.navigate('Pass')} style={styles.navButton}>
+            <Ionicons name="qr-code-outline" size={20} color="#6B7280" />
+            <Text style={styles.navItem}>Pass</Text>
+          </Pressable>
         </View>
 
-        <Pressable onPress={envoyerDemande} style={{ borderRadius: 12, overflow: 'hidden', marginTop: 10 }}>
-          <LinearGradient
-            colors={['#039790', '#02665E']}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={styles.askPriceButton}
-          >
-            <Ionicons
-              name="document-text-outline"
-              size={18}
-              color="#fff"
-              style={{ marginRight: 6 }}
-            />
-            <Text style={styles.askPriceText}>
-              Envoyer demande
-              {pharmaciesSelectionnees.length > 0 ? ` (${pharmaciesSelectionnees.length})` : ''}
-            </Text>
-          </LinearGradient>
-        </Pressable>
+        <Toast
+          visible={toast.visible}
+          message={toast.message}
+          type={toast.type}
+          onHide={hideToast}
+        />
 
-
-        <Text style={styles.sectionTitle}>Pharmacies disponibles</Text>
-
-        {loading ? (
-          <ActivityIndicator size="large" color="#039790" style={{ marginTop: 20 }} />
-        ) : (
-          <View style={styles.pharmacieList}>
-            {pharmacies.length === 0 ? (
-              <Text style={styles.emptyText}>Aucune pharmacie trouvée.</Text>
-            ) : (
-              pharmacies.map(pharma => {
-                const isSelected = pharmaciesSelectionnees.includes(pharma.id);
-                return (
-                  <Pressable
-                    key={pharma.id}
-                    onPress={() => togglePharmacieSelection(pharma.id)}
-                    style={[
-                      styles.pharmaItem,
-                      isSelected && {
-                        borderColor: '#039790',
-                        borderWidth: 2,
-                        backgroundColor: '#E0F2F1',
-                      },
-                    ]}
-                  >
-                    <Ionicons
-                      name="medkit-outline"
-                      size={28}
-                      color={getCommuneColor(pharma.commune)}
-                      style={{ marginRight: 12 }}
-                    />
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.pharmaName}>{pharma.designation}</Text>
-                      <Text style={styles.pharmaCity}>{pharma.commune} - {pharma.quartier}</Text>
-                    </View>
-                    {isSelected && (
-                      <Ionicons name="checkmark-circle" size={24} color="#039790" />
-                    )}
-                  </Pressable>
-                );
-              })
-            )}
-          </View>
-        )}
-      </ScrollView>
-
-      <View style={styles.bottomNav}>
-        <Pressable onPress={async () => {
-          const demandes = await PharmacyService.getAllDemandes();
-          console.log("DB Content:", demandes);
-          alert(`Vérification DB :\nIl y a ${demandes.length} demande(s) enregistrée(s).\n\nDernière : ${JSON.stringify(demandes[demandes.length - 1] || 'Aucune', null, 2)}`);
-        }} style={{ position: 'absolute', top: -40, alignSelf: 'center', backgroundColor: '#333', padding: 8, borderRadius: 8 }}>
-          <Text style={{ color: '#fff', fontSize: 12 }}>🔎 Vérifier DB ({pharmacies.length} pharmas)</Text>
-        </Pressable>
-
-        <Pressable onPress={() => navigation.navigate('Home')} style={styles.navButton}>
-          <Ionicons name="home-outline" size={20} color="#6B7280" />
-          <Text style={styles.navItem}>Home</Text>
-        </Pressable>
-        <Pressable onPress={() => navigation.navigate('Plan')} style={styles.navButton}>
-          <Ionicons name="ribbon-outline" size={20} color="#6B7280" />
-          <Text style={styles.navItem}>Plan</Text>
-        </Pressable>
-        <Pressable onPress={() => navigation.navigate('Pharmacie')} style={styles.navButton}>
-          <Ionicons name="medkit-outline" size={20} color="#039790" />
-          <Text style={[styles.navItem, { color: '#039790', fontWeight: 'bold' }]}>Pharma</Text>
-        </Pressable>
-        <Pressable onPress={() => navigation.navigate('Wallet')} style={styles.navButton}>
-          <Ionicons name="card-outline" size={20} color="#6B7280" />
-          <Text style={styles.navItem}>Wallet</Text>
-        </Pressable>
-      </View>
-
-      <Toast
-        visible={toast.visible}
-        message={toast.message}
-        type={toast.type}
-        onHide={hideToast}
-      />
-
-    </SafeAreaView >
+      </SafeAreaView >
+    </View>
   );
 };
 
@@ -317,149 +325,258 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#FFFFFF',
-    paddingHorizontal: 24,
   },
   screenTitle: {
-    fontSize: 24,
-    fontWeight: 'bold',
+    fontSize: 28,
+    fontWeight: '900',
     textAlign: 'center',
-    marginVertical: 20,
-    color: '#111',
+    marginVertical: 10,
+    color: '#1E293B',
   },
+
+  // Search
   searchContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#F3F4F6',
-    borderRadius: 12,
-    paddingHorizontal: 12,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    paddingHorizontal: 16,
     marginBottom: 16,
-    height: 48,
+    height: 56,
+    marginHorizontal: 24,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.05,
+    shadowRadius: 10,
+    elevation: 2,
+    borderWidth: 1,
+    borderColor: '#F1F5F9',
   },
   searchIcon: {
-    marginRight: 8,
+    marginRight: 12,
   },
   searchInput: {
     flex: 1,
     fontSize: 16,
-    color: '#111',
+    color: '#1E293B',
+    fontWeight: '500',
+  },
+
+  // Buttons
+  askPriceButtonContainer: {
+    marginHorizontal: 24,
+    marginBottom: 20,
+    borderRadius: 16,
+    overflow: 'hidden',
+    shadowColor: '#039790',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.2,
+    shadowRadius: 8,
+    elevation: 4,
   },
   askPriceButton: {
     flexDirection: 'row',
-    backgroundColor: '#039790',
-    paddingVertical: 12,
-    borderRadius: 12,
+    paddingVertical: 16,
     justifyContent: 'center',
     alignItems: 'center',
-    marginBottom: 20,
   },
   askPriceText: {
     color: '#fff',
-    fontWeight: 'bold',
+    fontWeight: '700',
     fontSize: 15,
   },
+
   sectionTitle: {
     fontSize: 18,
-    fontWeight: 'bold',
-    color: '#111',
-    marginBottom: 12,
+    fontWeight: '800',
+    color: '#1E293B',
+    marginBottom: 16,
     marginTop: 10,
+    paddingHorizontal: 24,
   },
+
+  // List
   pharmacieList: {
-    backgroundColor: '#F9FAFB',
-    borderRadius: 16,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
+    paddingHorizontal: 24,
     paddingBottom: 20,
   },
   pharmaItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FFF',
-    borderRadius: 12,
-    padding: 12,
-    marginBottom: 10,
-    elevation: 1,
-    boxShadow: '0 1px 3px rgba(0, 0, 0, 0.03)',
+    backgroundColor: 'rgba(255,255,255,0.8)', // Glassy
+    borderRadius: 20,
+    padding: 16,
+    marginBottom: 12,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: '#F1F5F9',
+  },
+  pharmaItemSelected: {
+    borderColor: '#039790',
+    backgroundColor: '#F0FDFA',
+    borderWidth: 2,
+  },
+  pharmaIcon: {
+    width: 48,
+    height: 48,
+    borderRadius: 16,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: 16,
   },
   pharmaName: {
     fontSize: 16,
-    fontWeight: '600',
-    color: '#111',
+    fontWeight: '700',
+    color: '#1E293B',
+    marginBottom: 4,
+  },
+  pharmaLocation: {
+    flexDirection: 'row',
+    alignItems: 'center',
   },
   pharmaCity: {
     fontSize: 13,
-    color: '#6B7280',
+    color: '#64748B',
+    marginLeft: 4,
+    fontWeight: '500',
   },
+  checkCircle: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    borderWidth: 2,
+    borderColor: '#CBD5E1',
+    backgroundColor: '#FFF',
+  },
+  checkCircleSelected: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: '#039790',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+
   emptyText: {
     textAlign: 'center',
-    color: '#6B7280',
+    color: '#94A3B8',
     marginTop: 20,
+    fontStyle: 'italic',
   },
+
+  // Bottom Nav
   bottomNav: {
+    position: 'absolute',
+    bottom: 20,
+    left: 16,
+    right: 16,
+    height: 75,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 32,
     flexDirection: 'row',
-    justifyContent: 'space-around',
-    paddingVertical: 16,
-    borderTopWidth: 1,
-    borderColor: '#eef1f5ff',
-    backgroundColor: '#FFF',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.1,
+    shadowRadius: 10,
+    elevation: 10,
+    borderWidth: 1,
+    borderColor: '#F1F5F9',
+    paddingHorizontal: 30,
   },
   navButton: {
     alignItems: 'center',
     justifyContent: 'center',
   },
   navItem: {
-    fontSize: 14,
+    fontSize: 13,
     color: '#6B7280',
     marginTop: 4,
   },
+  debugBtn: {
+    position: 'absolute',
+    top: -30,
+    alignSelf: 'center',
+    backgroundColor: '#334155',
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    justifyContent: 'center',
+    alignItems: 'center',
+    opacity: 0.5
+  },
+
+  // Prescription Card
   ordCard: {
-    backgroundColor: '#F9FAFB',
-    borderRadius: 16,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    marginVertical: 12,
+    marginHorizontal: 24,
+    marginTop: 10,
+    marginBottom: 24,
+    borderRadius: 24,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    backgroundColor: '#FFF',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.05,
+    shadowRadius: 12,
+    elevation: 3,
   },
   ordHeader: {
+    padding: 16,
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 12,
+  },
+  iconBox: {
+    width: 48,
+    height: 48,
+    borderRadius: 16,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   ordTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-    marginLeft: 8,
-    flex: 1,
-    color: '#111',
+    fontSize: 16,
+    fontWeight: '800',
+    color: '#1E293B',
+  },
+  ordSubtitle: {
+    fontSize: 12,
+    color: '#64748B',
+    marginTop: 2,
   },
   ordStatusBadge: {
     paddingVertical: 4,
-    paddingHorizontal: 10,
-    borderRadius: 12,
+    paddingHorizontal: 8,
+    borderRadius: 8,
+    position: 'absolute',
+    top: 16,
+    right: 16,
   },
   ordStatusText: {
-    color: '#fff',
-    fontWeight: '600',
-    fontSize: 12,
+    fontWeight: '700',
+    fontSize: 10,
+    textTransform: 'uppercase',
   },
-  ordRow: {
+  ordFooter: {
     flexDirection: 'row',
-    marginBottom: 6,
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingBottom: 16,
+    marginTop: 4,
   },
-  ordLabel: {
+  pillTag: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F1F5F9',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    gap: 6,
+  },
+  pillText: {
+    fontSize: 12,
+    color: '#475569',
     fontWeight: '600',
-    color: '#555',
-    width: 130,
-  },
-  ordValue: {
-    color: '#111',
-    fontWeight: '500',
-  },
-  chevron: {
-    position: 'absolute',
-    right: 16,
-    top: '50%',
-    marginTop: -10,
   },
 });

@@ -1,0 +1,5 @@
+{
+    "model": "llama3:latest",
+    "prompt": "Bonjour Ollama, peux-tu me répondre ?",
+    "max_tokens": 100
+}

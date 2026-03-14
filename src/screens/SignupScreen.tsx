@@ -1,13 +1,18 @@
-import React from 'react';
-import { View, Text, StyleSheet, Pressable, TextInput, ScrollView, Dimensions } from 'react-native';
+import React, { useState, useMemo, useRef, useCallback, useEffect } from 'react';
+import { View, Text, StyleSheet, Pressable, TextInput, ScrollView, Dimensions, Animated, Platform, Alert, TouchableOpacity } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
+import { BackgroundOrbs } from '../components/BackgroundOrbs';
+import { InfoModal } from '../components/InfoModal';
+import { CGU_TEXT, PRIVACY_TEXT } from '../constants/legalText';
+import { createFullPatientProfile, checkIfProfileExists } from '../services/database';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const { width } = Dimensions.get('window');
 
-type Step = 'language' | 'gender' | 'lastName' | 'firstName' | 'dob' | 'height' | 'weight' | 'done';
+type Step = 'gender' | 'fullName' | 'dob' | 'phone' | 'terms' | 'done';
 
 type Language = { code: string; label: string; flag: string };
 
@@ -25,7 +30,7 @@ const LANGUAGES: Language[] = [
   { code: 'sw', label: 'Kiswahili', flag: '🇹🇿' },
   { code: 'bn', label: 'বাংলা', flag: '🇧🇩' },
   { code: 'fa', label: 'فارسی', flag: '🇮🇷' },
-  { code: 'ur', label: 'اردو', flag: '🇵🇰' },
+  { code: 'ur', label: 'اردu', flag: '🇵🇰' },
   { code: 'zh', label: '中文', flag: '🇨🇳' },
   { code: 'ja', label: '日本語', flag: '🇯🇵' },
   { code: 'ko', label: '한국어', flag: '🇰🇷' },
@@ -37,7 +42,9 @@ const GENDERS = [
   { key: 'other', label: 'Autres' },
 ];
 
-const itemHeight = 85;
+const itemHeight = 70;
+const visibleItems = 5;
+const labelAreaHeight = 40;
 const yearsRange = (() => {
   const cy = new Date().getFullYear();
   const res: number[] = [];
@@ -53,408 +60,475 @@ function daysInMonth(year: number, monthIndex0: number) {
   return new Date(year, monthIndex0 + 1, 0).getDate();
 }
 
+function calculateAge(d: number, m: number, y: number) {
+  const today = new Date();
+  let age = today.getFullYear() - y;
+  const mDiff = today.getMonth() + 1 - m;
+  if (mDiff < 0 || (mDiff === 0 && today.getDate() < d)) {
+    age--;
+  }
+  return age;
+}
+
 export default function SignupScreen() {
   const navigation = useNavigation<any>();
-  const [step, setStep] = React.useState<Step>('language');
-  const [language, setLanguage] = React.useState<Language | null>(null);
-  const [gender, setGender] = React.useState<string | null>(null);
-  const [lastName, setLastName] = React.useState('');
-  const [firstName, setFirstName] = React.useState('');
-  // DOB par défaut: aujourd'hui
-  const today = React.useMemo(() => new Date(), []);
-  const [day, setDay] = React.useState(today.getDate());
-  const [month, setMonth] = React.useState(today.getMonth() + 1); // 1-12
-  const [year, setYear] = React.useState(today.getFullYear());
-  const [heightUnit, setHeightUnit] = React.useState<'cm' | 'in'>('cm');
-  const [heightCm, setHeightCm] = React.useState<number>(170);
-  const [weightUnit, setWeightUnit] = React.useState<'kg' | 'lb'>('kg');
-  const [weightKg, setWeightKg] = React.useState<number>(70);
+  const [step, setStep] = useState<Step>('gender');
 
-  // pour les roues
-  const dayRef = React.useRef<ScrollView>(null);
-  const monthRef = React.useRef<ScrollView>(null);
-  const yearRef = React.useRef<ScrollView>(null);
+  useEffect(() => {
+    // L'auto-login est maintenant géré par AuthSelection
+    // pour éviter les conflits lors d'une inscription volontaire
+  }, []);
+  const [isEditing, setIsEditing] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
 
-  const maxDay = React.useMemo(() => daysInMonth(year, month - 1), [year, month]);
-  React.useEffect(() => {
+  // Info Modal state
+  const [infoModalVisible, setInfoModalVisible] = useState(false);
+  const [infoModalTitle, setInfoModalTitle] = useState('');
+  const [infoModalContent, setInfoModalContent] = useState('');
+
+  const [language, setLanguage] = useState<Language | null>(null);
+  const [gender, setGender] = useState<string | null>(null);
+  const [lastName, setLastName] = useState('');
+  const [firstName, setFirstName] = useState('');
+
+  const today = useMemo(() => new Date(), []);
+  const [day, setDay] = useState(today.getDate());
+  const [month, setMonth] = useState(today.getMonth() + 1);
+  const [year, setYear] = useState(today.getFullYear());
+  const [heightUnit, setHeightUnit] = useState<'cm' | 'in'>('cm');
+  const [heightCm, setHeightCm] = useState<number>(170);
+  const [weightUnit, setWeightUnit] = useState<'kg' | 'lb'>('kg');
+  const [weightKg, setWeightKg] = useState<number>(70);
+  const [phone, setPhone] = useState('');
+  const [termsAccepted, setTermsAccepted] = useState(false);
+
+  const dayRef = useRef<ScrollView>(null);
+  const monthRef = useRef<ScrollView>(null);
+  const yearRef = useRef<ScrollView>(null);
+
+  const maxDay = useMemo(() => daysInMonth(year, month - 1), [year, month]);
+
+  useEffect(() => {
     if (day > maxDay) setDay(maxDay);
   }, [maxDay]);
 
-  // Callbacks stables pour éviter les re-renders des autres roues
-  const onDayIdxChange = React.useCallback((idx: number) => setDay(idx + 1), []);
-  const onMonthIdxChange = React.useCallback((idx: number) => setMonth(idx + 1), []);
-  const onYearIdxChange = React.useCallback((idx: number) => setYear(yearsRange[idx]), []);
+  const onDayIdxChange = useCallback((idx: number) => setDay(idx + 1), []);
+  const onMonthIdxChange = useCallback((idx: number) => setMonth(idx + 1), []);
+  const onYearIdxChange = useCallback((idx: number) => setYear(yearsRange[idx]), []);
 
-  // no sub-step animation when all wheels are shown together
+  const ageText = useMemo(() => {
+    const age = calculateAge(day, month, year);
+    return age > 0 ? `${age} ans` : age === 0 ? 'Nouveau-né' : '-';
+  }, [day, month, year]);
 
   const renderHeader = (title: string, subtitle?: string) => (
-    <View style={{ marginBottom: 16 }}>
+    <View style={{ marginBottom: 20, paddingHorizontal: 24 }}>
       <Text style={styles.title}>{title}</Text>
       {!!subtitle && <Text style={styles.subtitle}>{subtitle}</Text>}
     </View>
   );
 
   const NextGradientButton = ({ label, onPress, disabled }: { label: string; onPress: () => void; disabled?: boolean }) => (
-    <Pressable disabled={disabled} onPress={onPress} style={{ borderRadius: 16, overflow: 'hidden', opacity: disabled ? 0.6 : 1 }}>
-      <LinearGradient colors={["#238f89ff", "#034b42ff"]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={styles.ctaBtn}>
-        <Text style={styles.ctaText}>{label}</Text>
-      </LinearGradient>
-    </Pressable>
+    <View style={{ paddingHorizontal: 24, marginTop: 10, paddingBottom: 20 }}>
+      <Pressable
+        disabled={disabled}
+        onPress={onPress}
+        style={({ pressed }) => [
+          {
+            borderRadius: 22,
+            overflow: 'hidden',
+            opacity: disabled ? 0.4 : (pressed ? 0.9 : 1),
+            shadowColor: '#039790',
+            shadowOffset: { width: 0, height: 8 },
+            shadowOpacity: 0.25,
+            shadowRadius: 15,
+            elevation: 5
+          }
+        ]}
+      >
+        <LinearGradient
+          colors={['#039790', '#02665E']}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={styles.ctaBtn}
+        >
+          <Text style={styles.ctaText}>{label}</Text>
+          <Ionicons name="arrow-forward" size={18} color="#FFF" />
+        </LinearGradient>
+      </Pressable>
+    </View>
   );
 
   return (
-    <SafeAreaView style={styles.container}>
-      {step === 'language' && (
-        <>
-          {renderHeader('Choisissez votre langue', 'Français est recommandé en premier')}
-          <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 24 }}>
-            <View style={{ gap: 10 }}>
-              {LANGUAGES.map((l) => (
+    <View style={styles.container}>
+      <BackgroundOrbs />
+      <SafeAreaView style={{ flex: 1 }}>
+        {step === 'gender' && (
+          <View style={{ flex: 1 }}>
+            <View style={{ flex: 0.4 }} />
+            {renderHeader('Sexe', 'Ces informations aident Vitalia à être plus précis')}
+            <View style={{ gap: 16, paddingHorizontal: 24 }}>
+              {GENDERS.filter(g => g.key !== 'other').map(g => (
                 <Pressable
-                  key={l.code}
-                  onPress={() => { setLanguage(l); setStep('gender'); }}
-                  style={[styles.rowCard, { borderColor: language?.code === l.code ? '#039790' : '#E5E7EB' }]}
+                  key={g.key}
+                  onPress={() => {
+                    setGender(g.key);
+                    setStep(isEditing ? 'done' : 'fullName');
+                  }}
+                  style={[
+                    styles.genderCard,
+                    { backgroundColor: gender === g.key ? '#F0FDFA' : 'rgba(255,255,255,0.7)' }
+                  ]}
                 >
-                  <Text style={styles.flag}>{l.flag}</Text>
-                  <Text style={styles.rowCardText}>{l.label}</Text>
+                  <View style={[styles.genderIconCircle, { backgroundColor: gender === g.key ? '#03979015' : '#F8FAFC' }]}>
+                    <Ionicons
+                      name={g.key === 'male' ? 'male' : 'female'}
+                      size={28}
+                      color={gender === g.key ? '#039790' : '#64748B'}
+                    />
+                  </View>
+                  <View style={{ flex: 1, alignItems: 'center' }}>
+                    <Text style={[styles.genderLabel, gender === g.key && { color: '#1E293B' }, { textAlign: 'center' }]}>{g.label}</Text>
+                    <Text style={[styles.genderSubLabel, { textAlign: 'center' }]}>
+                      {g.key === 'male' ? 'Profil masculin' : 'Profil féminin'}
+                    </Text>
+                  </View>
+                  {gender === g.key && (
+                    <View style={styles.selectionIndicator}>
+                      <Ionicons name="checkmark-circle" size={24} color="#039790" />
+                    </View>
+                  )}
+                  <Ionicons
+                    name={g.key === 'male' ? 'male' : 'female'}
+                    size={140}
+                    color={gender === g.key ? '#039790' : '#64748B'}
+                    style={{ position: 'absolute', right: -20, bottom: -30, opacity: 0.05 }}
+                  />
                 </Pressable>
               ))}
             </View>
-          </ScrollView>
-        </>
-      )}
+          </View>
+        )}
 
-      {step === 'gender' && (
-        <>
-          {renderHeader('Votre genre', 'Sélectionnez une option')}
-          <View style={{ gap: 12 }}>
-            {GENDERS.map(g => (
+        {step === 'fullName' && (
+          <View style={{ flex: 1 }}>
+            <View style={{ flex: 1 }} />
+            {renderHeader('Nom et Prénoms', 'Entrez votre identité complète')}
+            <View style={{ paddingHorizontal: 24, gap: 20 }}>
+              <View>
+                <Text style={styles.label}>Nom de famille</Text>
+                <View style={styles.inputWrapper}>
+                  <TextInput
+                    value={lastName}
+                    onChangeText={setLastName}
+                    placeholder="Ex: Kouassi"
+                    placeholderTextColor="#94A3B8"
+                    style={styles.input}
+                    autoFocus
+                  />
+                </View>
+              </View>
+              <View>
+                <Text style={styles.label}>Prénoms</Text>
+                <View style={styles.inputWrapper}>
+                  <TextInput
+                    value={firstName}
+                    onChangeText={setFirstName}
+                    placeholder="Ex: Jean"
+                    placeholderTextColor="#94A3B8"
+                    style={styles.input}
+                  />
+                </View>
+              </View>
+            </View>
+            <View style={{ flex: 1 }} />
+            <NextGradientButton
+              label="Continuer"
+              onPress={() => { setStep(isEditing ? 'done' : 'dob'); }}
+              disabled={!lastName.trim() || !firstName.trim()}
+            />
+          </View>
+        )}
+
+        {step === 'dob' && (
+          <View style={{ flex: 1 }}>
+            <View style={{ flex: 0.8 }} />
+            {renderHeader('Naissance', 'Indiquez votre date de naissance')}
+
+            <View style={styles.pickerTitleContainer}>
+              <View style={styles.proDateBadge}>
+                <Text style={styles.proDateDayMonth}>{day} {months[month - 1]}</Text>
+                <View style={styles.proDateYearBadge}>
+                  <Text style={styles.proDateYearText}>{year}</Text>
+                </View>
+              </View>
+              <View style={styles.ageBadge}>
+                <Ionicons name="fitness-outline" size={14} color="#039790" />
+                <Text style={styles.ageBadgeText}>{ageText}</Text>
+              </View>
+            </View>
+
+            <View style={styles.proPickerContainer}>
+              <View style={styles.proPickerGlass}>
+                <Wheel
+                  ref={dayRef}
+                  data={Array.from({ length: maxDay }, (_, i) => (i + 1).toString().padStart(2, '0'))}
+                  selectedIndex={Math.min(day, maxDay) - 1}
+                  onIndexChange={onDayIdxChange}
+                  width={70}
+                  label="Jour"
+                />
+                <View style={styles.proPickerDivider} />
+                <Wheel
+                  ref={monthRef}
+                  data={months.map(m => m.substring(0, 3).toUpperCase())}
+                  selectedIndex={month - 1}
+                  onIndexChange={onMonthIdxChange}
+                  width={100}
+                  label="Mois"
+                />
+                <View style={styles.proPickerDivider} />
+                <Wheel
+                  ref={yearRef}
+                  data={yearsRange.map(String)}
+                  selectedIndex={yearsRange.indexOf(year)}
+                  onIndexChange={onYearIdxChange}
+                  width={90}
+                  label="Année"
+                />
+              </View>
+            </View>
+
+            <View style={{ flex: 1 }} />
+            <NextGradientButton label="Continuer" onPress={() => { setStep(isEditing ? 'done' : 'phone'); }} />
+          </View>
+        )}
+
+        {step === 'phone' && (
+          <View style={{ flex: 1 }}>
+            <View style={{ flex: 1 }} />
+            {renderHeader('Téléphone', 'Votre numéro pour sécuriser votre compte')}
+            <View style={{ paddingHorizontal: 24 }}>
+              <View style={styles.inputWrapper}>
+                <Ionicons name="call-outline" size={24} color="#039790" />
+                <TextInput
+                  value={phone}
+                  onChangeText={setPhone}
+                  placeholder="00 00 00 00 00"
+                  placeholderTextColor="#94A3B8"
+                  style={styles.input}
+                  keyboardType="phone-pad"
+                  autoFocus
+                />
+              </View>
+            </View>
+            <View style={{ flex: 1 }} />
+            <NextGradientButton
+              label="Continuer"
+              onPress={() => { setStep(isEditing ? 'done' : 'terms'); }}
+              disabled={phone.length < 8}
+            />
+          </View>
+        )}
+
+        {step === 'terms' && (
+          <View style={{ flex: 1 }}>
+            <View style={{ flex: 0.5 }} />
+            {renderHeader('Conditions', 'Dernière étape avant de commencer')}
+            <View style={{ paddingHorizontal: 24 }}>
+              <View style={styles.termsCard}>
+                <Pressable
+                  style={styles.checkboxRow}
+                  onPress={() => setTermsAccepted(!termsAccepted)}
+                >
+                  <View style={[styles.checkbox, termsAccepted && styles.checkboxActive]}>
+                    {termsAccepted && <Ionicons name="checkmark" size={16} color="#FFF" />}
+                  </View>
+                  <Text style={styles.termsText}>
+                    J’accepte les Conditions d’utilisation et la Politique de confidentialité
+                  </Text>
+                </Pressable>
+
+                <View style={styles.linksContainer}>
+                  <TouchableOpacity
+                    style={styles.linkBtn}
+                    onPress={() => {
+                      setInfoModalTitle('Conditions d’utilisation');
+                      setInfoModalContent(CGU_TEXT);
+                      setInfoModalVisible(true);
+                    }}
+                  >
+                    <Ionicons name="document-text-outline" size={20} color="#039790" />
+                    <Text style={styles.linkText}>Conditions d’utilisation</Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={styles.linkBtn}
+                    onPress={() => {
+                      setInfoModalTitle('Politique de confidentialité');
+                      setInfoModalContent(PRIVACY_TEXT);
+                      setInfoModalVisible(true);
+                    }}
+                  >
+                    <Ionicons name="shield-checkmark-outline" size={20} color="#039790" />
+                    <Text style={styles.linkText}>Politique de confidentialité</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            </View>
+            <View style={{ flex: 1 }} />
+            <NextGradientButton
+              label="Accepter et Continuer"
+              onPress={() => setStep('done')}
+              disabled={!termsAccepted}
+            />
+          </View>
+        )}
+
+        {step === 'done' && (
+          <View style={{ flex: 1, paddingHorizontal: 24 }}>
+            <View style={{ flex: 1 }} />
+            {renderHeader('Félicitations', 'Votre profil est prêt. Bienvenue sur Vitalia !')}
+            <View style={styles.summaryCard}>
+              <Ionicons
+                name="sparkles"
+                size={220}
+                color="#039790"
+                style={{ position: 'absolute', right: -40, bottom: -60, opacity: 0.04 }}
+              />
               <Pressable
-                key={g.key}
-                onPress={() => { setGender(g.key); setStep('lastName'); }}
-                style={[styles.rowCard, { borderColor: gender === g.key ? '#039790' : '#E5E7EB' }]}
+                onPress={() => { setIsEditing(true); setStep('gender'); }}
+                style={({ pressed }) => [styles.summaryRow, pressed && { backgroundColor: 'rgba(0,0,0,0.02)' }]}
               >
-                <Ionicons
-                  name={g.key === 'male' ? 'male-outline' : g.key === 'female' ? 'female-outline' : 'male-female-outline'}
-                  size={20}
-                  color={gender === g.key ? '#039790' : '#6B7280'}
-                  style={{ marginRight: 10 }}
-                />
-                <Text style={styles.rowCardText}>{g.label}</Text>
+                <View style={styles.summaryLabelWrap}>
+                  <View style={styles.summaryIconBox}>
+                    <Ionicons name="male-female" size={16} color="#039790" />
+                  </View>
+                  <Text style={styles.summaryLabel}>Sexe</Text>
+                </View>
+                <Text style={styles.summaryValue}>{gender === 'male' ? 'Homme' : 'Femme'}</Text>
+                <Ionicons name="chevron-forward" size={14} color="#CBD5E1" style={{ marginLeft: 8 }} />
               </Pressable>
-            ))}
-          </View>
-        </>
-      )}
+              <View style={styles.summaryDivider} />
 
-      {step === 'lastName' && (
-        <>
-          {renderHeader('Votre nom', 'Entrez votre nom de famille')}
-          <TextInput
-            value={lastName}
-            onChangeText={setLastName}
-            placeholder="Nom"
-            placeholderTextColor="#9CA3AF"
-            style={styles.input}
-          />
-          <View style={{ height: 12 }} />
-          <NextGradientButton label="Continuer" onPress={() => setStep('firstName')} disabled={!lastName.trim()} />
-        </>
-      )}
-
-      {step === 'firstName' && (
-        <>
-          {renderHeader('Votre prénom', 'Entrez votre prénom')}
-          <TextInput
-            value={firstName}
-            onChangeText={setFirstName}
-            placeholder="Prénom"
-            placeholderTextColor="#9CA3AF"
-            style={styles.input}
-          />
-          <View style={{ height: 12 }} />
-          <NextGradientButton label="Continuer" onPress={() => setStep('dob')} disabled={!firstName.trim()} />
-        </>
-      )}
-
-      {step === 'dob' && (
-        <>
-          {renderHeader('Date de naissance', 'Faites rouler pour choisir jour, mois et année')}
-          <View style={[styles.wheelsWrap, { justifyContent: 'space-between' }]}>
-            <Wheel
-              ref={dayRef}
-              data={Array.from({ length: maxDay }, (_, i) => (i + 1).toString())}
-              selectedIndex={Math.min(day, maxDay) - 1}
-              onIndexChange={onDayIdxChange}
-              width={Math.max(80, width / 5)}
-            />
-            <Wheel
-              ref={monthRef}
-              data={months}
-              selectedIndex={month - 1}
-              onIndexChange={onMonthIdxChange}
-              width={Math.max(140, width / 3)}
-            />
-            <Wheel
-              ref={yearRef}
-              data={yearsRange.map(String)}
-              selectedIndex={yearsRange.indexOf(year)}
-              onIndexChange={onYearIdxChange}
-              width={Math.max(90, width / 4.5)}
-            />
-          </View>
-          <View style={{ alignItems: 'center', marginTop: 12 }}>
-            <Text style={[styles.subtitle, { fontWeight: '800', color: '#111827' }]}>
-              {day} {months[month - 1]} {year}
-            </Text>
-          </View>
-          <View style={{ height: 8 }} />
-          <NextGradientButton label="Continuer" onPress={() => setStep('height')} />
-        </>
-      )}
-
-      {step === 'height' && (
-        <>
-          {renderHeader('Votre taille', 'Choisissez votre taille')}
-          <View style={styles.segmentRow}>
-            {(['cm', 'in'] as const).map(u => (
-              <Pressable key={u} onPress={() => {
-                if (u === heightUnit) return;
-                // convertir la valeur actuelle
-                if (u === 'cm') {
-                  setHeightCm(Math.round(heightCm));
-                } else {
-                  // rien à convertir en interne, on garde heightCm comme source
-                }
-                setHeightUnit(u);
-              }} style={[styles.segmentBtn, heightUnit === u && styles.segmentBtnActive]}>
-                <Text style={[styles.segmentText, heightUnit === u && styles.segmentTextActive]}>{u.toUpperCase()}</Text>
+              <Pressable
+                onPress={() => { setIsEditing(true); setStep('fullName'); }}
+                style={({ pressed }) => [styles.summaryRow, pressed && { backgroundColor: 'rgba(0,0,0,0.02)' }]}
+              >
+                <View style={styles.summaryLabelWrap}>
+                  <View style={styles.summaryIconBox}>
+                    <Ionicons name="person" size={16} color="#039790" />
+                  </View>
+                  <Text style={styles.summaryLabel}>Identité</Text>
+                </View>
+                <Text style={styles.summaryValue}>{lastName} {firstName}</Text>
+                <Ionicons name="chevron-forward" size={14} color="#CBD5E1" style={{ marginLeft: 8 }} />
               </Pressable>
-            ))}
-          </View>
+              <View style={styles.summaryDivider} />
 
-          <View style={styles.wheelsWrap}>
-            <Wheel
-              data={(heightUnit === 'cm'
-                ? Array.from({ length: 121 }, (_, i) => (120 + i).toString()) // 120..240
-                : Array.from({ length: 71 }, (_, i) => (48 + i).toString()) // 48..118 inches ~ 122..300cm
-              )}
-              selectedIndex={(heightUnit === 'cm'
-                ? Math.max(0, Math.min(240, heightCm)) - 120
-                : Math.round(heightCm / 2.54) - 48
-              )}
-              onIndexChange={(idx) => {
-                if (heightUnit === 'cm') {
-                  setHeightCm(120 + idx);
-                } else {
-                  const inches = 48 + idx;
-                  setHeightCm(Math.round(inches * 2.54));
-                }
-              }}
-              width={Math.max(120, width / 2.5)}
-              getTickType={(i) => {
-                if (heightUnit === 'cm') {
-                  const v = 120 + i;
-                  if (v % 10 === 0) return 'major';
-                  if (v % 5 === 0) return 'medium';
-                  return 'minor';
-                } else {
-                  const v = 48 + i; // inches
-                  if (v % 12 === 0) return 'major'; // chaque pied
-                  if (v % 6 === 0) return 'medium';
-                  return 'minor';
-                }
-              }}
-              getTickLabel={(i) => {
-                if (heightUnit === 'cm') {
-                  const v = 120 + i;
-                  return v % 10 === 0 ? String(v) : null;
-                } else {
-                  const v = 48 + i;
-                  if (v % 12 === 0) return `${v/12}\u2032`; // ex: 5′
-                  return null;
-                }
-              }}
-            />
-          </View>
-          <View style={{ alignItems: 'center', marginTop: 8 }}>
-            <Text style={styles.subtitle}>
-              {heightUnit === 'cm' ? `${heightCm} cm` : `${Math.round(heightCm / 2.54)} in`}
-            </Text>
-          </View>
-          <View style={{ height: 12 }} />
-          <NextGradientButton label="Continuer" onPress={() => setStep('weight')} />
-        </>
-      )}
-
-      {step === 'weight' && (
-        <>
-          {renderHeader('Votre poids', 'Choisissez votre poids')}
-          <View style={styles.segmentRow}>
-            {(['kg', 'lb'] as const).map(u => (
-              <Pressable key={u} onPress={() => {
-                if (u === weightUnit) return;
-                if (u === 'kg') {
-                  setWeightKg(Math.round(weightKg));
-                } else {
-                  // conserver la source en kg
-                }
-                setWeightUnit(u);
-              }} style={[styles.segmentBtn, weightUnit === u && styles.segmentBtnActive]}>
-                <Text style={[styles.segmentText, weightUnit === u && styles.segmentTextActive]}>{u.toUpperCase()}</Text>
+              <Pressable
+                onPress={() => { setIsEditing(true); setStep('dob'); }}
+                style={({ pressed }) => [styles.summaryRow, pressed && { backgroundColor: 'rgba(0,0,0,0.02)' }]}
+              >
+                <View style={styles.summaryLabelWrap}>
+                  <View style={styles.summaryIconBox}>
+                    <Ionicons name="calendar" size={16} color="#039790" />
+                  </View>
+                  <Text style={styles.summaryLabel}>Âge</Text>
+                </View>
+                <Text style={styles.summaryValue}>{calculateAge(day, month, year)} ans</Text>
+                <Ionicons name="chevron-forward" size={14} color="#CBD5E1" style={{ marginLeft: 8 }} />
               </Pressable>
-            ))}
-          </View>
+              <View style={styles.summaryDivider} />
 
-          <View style={styles.wheelsWrap}>
-            <Wheel
-              data={(weightUnit === 'kg'
-                ? Array.from({ length: 171 }, (_, i) => (30 + i).toString()) // 30..200
-                : Array.from({ length: 301 }, (_, i) => (66 + i).toString()) // 66..366 lb ~ 30..166kg
-              )}
-              selectedIndex={(weightUnit === 'kg'
-                ? Math.max(30, Math.min(200, Math.round(weightKg))) - 30
-                : Math.round((weightKg * 2.20462)) - 66
-              )}
-              onIndexChange={(idx) => {
-                if (weightUnit === 'kg') {
-                  setWeightKg(30 + idx);
-                } else {
-                  const lb = 66 + idx;
-                  setWeightKg(Math.round(lb / 2.20462));
+              <Pressable
+                onPress={() => { setIsEditing(true); setStep('phone'); }}
+                style={({ pressed }) => [styles.summaryRow, pressed && { backgroundColor: 'rgba(0,0,0,0.02)' }]}
+              >
+                <View style={styles.summaryLabelWrap}>
+                  <View style={styles.summaryIconBox}>
+                    <Ionicons name="call" size={16} color="#039790" />
+                  </View>
+                  <Text style={styles.summaryLabel}>Téléphone</Text>
+                </View>
+                <Text style={styles.summaryValue}>{phone}</Text>
+                <Ionicons name="chevron-forward" size={14} color="#CBD5E1" style={{ marginLeft: 8 }} />
+              </Pressable>
+            </View>
+
+            <View style={{ flex: 1 }} />
+            <Pressable
+              disabled={isSaving}
+              onPress={async () => {
+                if (isSaving) return;
+                setIsSaving(true);
+                const profile = {
+                  nom: lastName,
+                  prenom: firstName,
+                  age: calculateAge(day, month, year),
+                  poids: weightKg,
+                  taille: heightCm,
+                  sexe: gender === 'male' ? 'Masculin' : gender === 'female' ? 'Féminin' : 'Autre',
+                  isComplete: true
+                };
+
+                try {
+                  const dob = `${year}-${month.toString().padStart(2, '0')}-${day.toString().padStart(2, '0')}`;
+
+                  await createFullPatientProfile({
+                    nom: lastName,
+                    prenom: firstName,
+                    sexe: profile.sexe,
+                    telephone: phone,
+                    date_de_naissance: dob,
+                    age: profile.age,
+                    poids: weightKg,
+                    taille: heightCm,
+                    langue: 'fr'
+                  });
+                  await AsyncStorage.setItem('user_profile_complete', 'true');
+                  await AsyncStorage.setItem('user_profile_local', JSON.stringify(profile));
+                  navigation.reset({ index: 0, routes: [{ name: 'Home' }] });
+                } catch (error) {
+                  console.error("Error saving profile:", error);
+                  setIsSaving(false);
+                  Alert.alert("Erreur", "Une erreur est survenue lors de l'enregistrement du profil.");
                 }
               }}
-              width={Math.max(120, width / 2.5)}
-              // Règle et aiguille comme une balance
-              getTickType={(i) => {
-                if (weightUnit === 'kg') {
-                  const v = 30 + i;
-                  if (v % 10 === 0) return 'major';
-                  if (v % 5 === 0) return 'medium';
-                  return 'minor';
-                } else {
-                  const v = 66 + i; // lb
-                  if (v % 20 === 0) return 'major';
-                  if (v % 10 === 0) return 'medium';
-                  return 'minor';
-                }
-              }}
-              showNeedle
-              getTickLabel={(i) => {
-                if (weightUnit === 'kg') {
-                  const v = 30 + i;
-                  return v % 10 === 0 ? String(v) : null;
-                } else {
-                  const v = 66 + i;
-                  return v % 20 === 0 ? String(v) : null;
-                }
-              }}
-            />
+              style={({ pressed }) => [{
+                borderRadius: 100,
+                overflow: 'hidden',
+                opacity: pressed ? 0.9 : 1,
+                shadowColor: '#039790',
+                shadowOffset: { width: 0, height: 10 },
+                shadowOpacity: 0.3,
+                shadowRadius: 18,
+                elevation: 10,
+                marginBottom: 20
+              }]}
+            >
+              <LinearGradient
+                colors={['#039790', '#02665E']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={styles.ctaBtn}
+              >
+                <Text style={styles.ctaText}>{isSaving ? 'Enregistrement...' : "Démarrer l'expérience"}</Text>
+                <Ionicons name={isSaving ? "sync-outline" : "rocket-sharp"} size={20} color="#FFF" />
+              </LinearGradient>
+            </Pressable>
           </View>
-          <View style={{ alignItems: 'center', marginTop: 8 }}>
-            <Text style={styles.subtitle}>
-              {weightUnit === 'kg' ? `${weightKg} kg` : `${Math.round(weightKg * 2.20462)} lb`}
-            </Text>
-          </View>
-          <View style={{ height: 12 }} />
-          <NextGradientButton label="Terminer" onPress={() => setStep('done')} />
-        </>
-      )}
+        )
+        }
+      </SafeAreaView >
 
-      {step === 'done' && (
-        <View style={{ flex: 1 }}>
-          {renderHeader('Résumé', 'Vérifiez vos informations avant de terminer')}
-          <View style={styles.summaryCard}>
-            {/* Identité */}
-            <View style={styles.summaryRow}>
-              <View style={styles.summaryLabelWrap}>
-                <Ionicons name="person-outline" size={18} color="#6B7280" style={{ marginRight: 8 }} />
-                <Text style={styles.summaryLabel}>Identité</Text>
-              </View>
-              <Text style={styles.summaryValue}>{firstName || '-'} {lastName || ''}</Text>
-            </View>
-            <View style={styles.summaryDivider} />
-
-            {/* Langue */}
-            <View style={styles.summaryRow}>
-              <View style={styles.summaryLabelWrap}>
-                <Ionicons name="globe-outline" size={18} color="#6B7280" style={{ marginRight: 8 }} />
-                <Text style={styles.summaryLabel}>Langue</Text>
-              </View>
-              <Text style={styles.summaryValue}>{language?.label || '-'}</Text>
-            </View>
-            <View style={styles.summaryDivider} />
-
-            {/* Genre */}
-            <View style={styles.summaryRow}>
-              <View style={styles.summaryLabelWrap}>
-                <Ionicons
-                  name={gender === 'male' ? 'male-outline' : gender === 'female' ? 'female-outline' : 'male-female-outline'}
-                  size={18}
-                  color="#6B7280"
-                  style={{ marginRight: 8 }}
-                />
-                <Text style={styles.summaryLabel}>Genre</Text>
-              </View>
-              <Text style={styles.summaryValue}>{GENDERS.find(g=>g.key===gender)?.label || '-'}</Text>
-            </View>
-            <View style={styles.summaryDivider} />
-
-            {/* Naissance */}
-            <View style={styles.summaryRow}>
-              <View style={styles.summaryLabelWrap}>
-                <Ionicons name="calendar-outline" size={18} color="#6B7280" style={{ marginRight: 8 }} />
-                <Text style={styles.summaryLabel}>Naissance</Text>
-              </View>
-              <Text style={styles.summaryValue}>
-                {day} {months[month - 1]} {year}
-              </Text>
-            </View>
-            <View style={styles.summaryDivider} />
-
-            {/* Taille */}
-            <View style={styles.summaryRow}>
-              <View style={styles.summaryLabelWrap}>
-                <Ionicons name="resize-outline" size={18} color="#6B7280" style={{ marginRight: 8 }} />
-                <Text style={styles.summaryLabel}>Taille</Text>
-              </View>
-              <Text style={styles.summaryValue}>
-                {heightUnit === 'cm' ? `${heightCm} cm` : `${Math.round(heightCm/2.54)} in`}
-                <Text style={styles.summaryAltValue}>
-                  {heightUnit === 'cm'
-                    ? `  (${Math.floor(Math.round(heightCm/2.54)/12)}′${Math.round(heightCm/2.54)%12}″)`
-                    : `  (${Math.round(heightCm)} cm)`}
-                </Text>
-              </Text>
-            </View>
-            <View style={styles.summaryDivider} />
-
-            {/* Poids */}
-            <View style={styles.summaryRow}>
-              <View style={styles.summaryLabelWrap}>
-                <Ionicons name="barbell-outline" size={18} color="#6B7280" style={{ marginRight: 8 }} />
-                <Text style={styles.summaryLabel}>Poids</Text>
-              </View>
-              <Text style={styles.summaryValue}>
-                {weightUnit === 'kg' ? `${weightKg} kg` : `${Math.round(weightKg * 2.20462)} lb`}
-                <Text style={styles.summaryAltValue}>
-                  {weightUnit === 'kg' ? `  (${Math.round(weightKg * 2.20462)} lb)` : `  (${weightKg} kg)`}
-                </Text>
-              </Text>
-            </View>
-          </View>
-
-          <View style={{ height: 16 }} />
-          <NextGradientButton
-            label="Terminer"
-            onPress={() => {
-              // Aller à Home et réinitialiser l'historique pour ne pas revenir à l'inscription
-              navigation.reset({ index: 0, routes: [{ name: 'Home' }] });
-            }}
-          />
-        </View>
-      )}
-    </SafeAreaView>
+      <InfoModal
+        visible={infoModalVisible}
+        onClose={() => setInfoModalVisible(false)}
+        title={infoModalTitle}
+        content={infoModalContent}
+      />
+    </View >
   );
 }
 
@@ -463,153 +537,475 @@ type WheelProps = {
   selectedIndex: number;
   onIndexChange: (index: number) => void;
   width?: number;
-  // Afficher des traits de règle à gauche (optionnel)
-  getTickType?: (index: number) => 'major' | 'medium' | 'minor';
-  // Afficher une aiguille rouge sur la ligne de sélection (optionnel)
+  label?: string;
   showNeedle?: boolean;
-  // Libellé facultatif à afficher près des traits (ex: pour weight major ticks)
-  getTickLabel?: (index: number) => string | null;
 };
 
-const WheelBase = React.forwardRef<ScrollView, WheelProps>(({
-  data, selectedIndex, onIndexChange, width = 120, getTickType, showNeedle, getTickLabel
+const Wheel = React.memo(React.forwardRef<ScrollView, WheelProps>(({
+  data,
+  selectedIndex,
+  onIndexChange,
+  width = 100,
+  label
 }, ref) => {
-  const paddingVertical = (itemHeight * 2);
-  const isDraggingRef = React.useRef(false);
-  const lastIdxRef = React.useRef(selectedIndex);
-  const onEnd = (e: any) => {
-    const y = e.nativeEvent.contentOffset.y;
-    const idx = Math.round(y / itemHeight);
-    const clamped = Math.max(0, Math.min(idx, data.length - 1));
-    lastIdxRef.current = clamped;
-    onIndexChange(clamped);
-    isDraggingRef.current = false;
-  };
+  const scrollY = useRef(new Animated.Value(selectedIndex * itemHeight)).current;
+  const isDraggingRef = useRef(false);
+  const internalRef = useRef<ScrollView>(null);
+  const scrollRef = (ref as React.RefObject<ScrollView>) || internalRef;
 
-  const onScroll = (e: any) => {
-    const y = e.nativeEvent.contentOffset.y;
-    const idx = Math.round(y / itemHeight);
-    const clamped = Math.max(0, Math.min(idx, data.length - 1));
-    if (lastIdxRef.current !== clamped) {
-      lastIdxRef.current = clamped;
-      onIndexChange(clamped);
-    }
-  };
-
-  React.useEffect(() => {
-    // Scroll to selected index when it changes externally (not while dragging)
+  useEffect(() => {
     if (!isDraggingRef.current) {
-      (ref as any)?.current?.scrollTo?.({ y: selectedIndex * itemHeight, animated: true });
-      lastIdxRef.current = selectedIndex;
+      scrollRef.current?.scrollTo({ y: selectedIndex * itemHeight, animated: true });
     }
   }, [selectedIndex]);
 
   return (
-    <View style={[styles.wheelContainer, { width, height: itemHeight * 5 }]}> 
-      <ScrollView
-        ref={ref}
-        showsVerticalScrollIndicator={false}
-        snapToInterval={itemHeight}
-        snapToAlignment="center"
-        decelerationRate="fast"
-        onMomentumScrollEnd={onEnd}
-        onScrollBeginDrag={() => { isDraggingRef.current = true; }}
-        onScroll={onScroll}
-        removeClippedSubviews
-        scrollEventThrottle={16}
-        contentContainerStyle={{ paddingVertical }}
-      >
-        {data.map((label, i) => {
-          const tick = getTickType ? getTickType(i) : null;
-          const isActive = i === selectedIndex;
-          let tickLen = 0;
-          if (tick === 'major') tickLen = 24;
-          else if (tick === 'medium') tickLen = 16;
-          else if (tick === 'minor') tickLen = 10;
-          // Style du trait pour l'élément sélectionné: plus long et rouge
-          let tickColor = '#9CA3AF';
-          let tickThickness = tick ? (tick === 'major' ? 3 : tick === 'medium' ? 2 : 1) : 0;
-          if (tick && isActive) {
-            tickLen = Math.max(tickLen, 32);
-            tickColor = '#EF4444';
-            tickThickness = Math.max(tickThickness, 3);
-          }
-          const sideLabel = getTickLabel ? getTickLabel(i) : null;
+    <View style={{ width, height: itemHeight * visibleItems + labelAreaHeight, alignItems: 'center' }}>
+      <View style={{ height: labelAreaHeight, justifyContent: 'center', alignItems: 'center' }}>
+        {!!label && <Text style={styles.proPickerLabel}>{label}</Text>}
+      </View>
+      <View style={{ height: itemHeight * visibleItems, width: '100%', position: 'relative' }}>
+        <View style={styles.proPickerHighlight} pointerEvents="none" />
+        <Animated.ScrollView
+          ref={scrollRef}
+          showsVerticalScrollIndicator={false}
+          snapToInterval={itemHeight}
+          scrollEventThrottle={16}
+          onScrollBeginDrag={() => { isDraggingRef.current = true; }}
+          onMomentumScrollEnd={(e) => {
+            isDraggingRef.current = false;
+            const y = e.nativeEvent.contentOffset.y;
+            const idx = Math.round(y / itemHeight);
+            onIndexChange(Math.max(0, Math.min(idx, data.length - 1)));
+          }}
+          onScroll={Animated.event(
+            [{ nativeEvent: { contentOffset: { y: scrollY } } }],
+            { useNativeDriver: true }
+          )}
+          contentContainerStyle={{
+            paddingVertical: itemHeight * (visibleItems / 2 - 0.5),
+          }}
+        >
+          {data.map((item, index) => {
+            const inputRange = [
+              (index - 2) * itemHeight,
+              (index - 1) * itemHeight,
+              index * itemHeight,
+              (index + 1) * itemHeight,
+              (index + 2) * itemHeight,
+            ];
 
-          return (
-            <View key={i} style={[styles.wheelItem, { height: itemHeight }]}> 
-              {tick && (
-                <View style={styles.tickWrap}>
-                  <View style={[styles.tickLine, { width: tickLen, backgroundColor: tickColor, height: tickThickness }]} />
-                </View>
-              )}
-              {tick === 'major' && sideLabel && (
-                <View style={[styles.tickLabelWrap, { left: 8 + tickLen + 6 }]}>
-                  <Text style={styles.tickLabelText}>{sideLabel}</Text>
-                </View>
-              )}
-              <Text style={[styles.wheelText, isActive && styles.wheelTextActive]}>{label}</Text>
-            </View>
-          );
-        })}
-      </ScrollView>
-      {/* Overlays top/bottom fade for effet roue moderne */}
-      <LinearGradient colors={[ '#F9FAFB', 'rgba(249,250,251,0)' ]} style={[styles.wheelFadeTop, { pointerEvents: 'none' }]} />
-      <LinearGradient colors={[ 'rgba(249,250,251,0)', '#F9FAFB' ]} style={[styles.wheelFadeBottom, { pointerEvents: 'none' }]} />
-      {/* bande de sélection centrale */}
-      <View style={[styles.wheelHighlight, { top: paddingVertical, height: itemHeight, pointerEvents: 'none' }]} />
-      {showNeedle && (
-        <View style={[
-          styles.wheelNeedle,
-          { top: paddingVertical, height: itemHeight, pointerEvents: 'none' }
-        ]} />
-      )}
+            const scale = scrollY.interpolate({
+              inputRange,
+              outputRange: [0.7, 0.9, 1.2, 0.9, 0.7],
+              extrapolate: 'clamp',
+            });
+
+            const opacity = scrollY.interpolate({
+              inputRange,
+              outputRange: [0.2, 0.5, 1, 0.5, 0.2],
+              extrapolate: 'clamp',
+            });
+
+            const rotateX = scrollY.interpolate({
+              inputRange,
+              outputRange: ['45deg', '25deg', '0deg', '-25deg', '-45deg'],
+              extrapolate: 'clamp',
+            });
+
+            return (
+              <Animated.View
+                key={index}
+                style={[
+                  styles.proWheelItem,
+                  {
+                    opacity,
+                    transform: [{ scale }, { rotateX }],
+                  },
+                ]}
+              >
+                <Text style={styles.proWheelText}>{item}</Text>
+              </Animated.View>
+            );
+          })}
+        </Animated.ScrollView>
+      </View>
     </View>
   );
-});
-
-const Wheel = React.memo(WheelBase);
+}));
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#F9FAFB', paddingHorizontal: 24, paddingTop: 24 },
-  title: { fontSize: 22, fontWeight: '800', color: '#111827' },
-  subtitle: { fontSize: 14, color: '#6B7280', marginTop: 4 },
-  exampleImg: { width: '100%', height: 120, marginBottom: 8 },
-  rowCard: { flexDirection: 'row', alignItems: 'center', paddingVertical: 14, paddingHorizontal: 14, borderRadius: 14, borderWidth: 1, backgroundColor: '#FFFFFF' },
-  flag: { fontSize: 20, marginRight: 12 },
-  rowCardText: { fontSize: 16, color: '#111827', fontWeight: '600' },
-  input: { backgroundColor: '#F3F4F6', borderRadius: 12, paddingHorizontal: 12, paddingVertical: 12, fontSize: 16, color: '#111827' },
-  ctaBtn: { paddingVertical: 14, alignItems: 'center', borderRadius: 16 },
-  ctaText: { color: '#FFFFFF', fontSize: 16, fontWeight: '800' },
-  wheelsWrap: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6, marginTop: 4 },
-  wheelContainer: { position: 'relative', backgroundColor: '#FFFFFF', borderRadius: 16, overflow: 'hidden' },
-  wheelItem: { alignItems: 'center', justifyContent: 'center' },
-  wheelText: { color: '#6B7280', fontSize: 16 },
-  wheelTextActive: { color: '#111827', fontSize: 18, fontWeight: '900' },
-  wheelHighlight: { position: 'absolute', left: 0, right: 0, backgroundColor: 'rgba(3,151,144,0.08)', borderTopWidth: 1.5, borderBottomWidth: 1.5, borderColor: 'rgba(3,151,144,0.35)' },
-  wheelFadeTop: { position: 'absolute', left: 0, right: 0, top: 0, height: itemHeight * 1.5 },
-  wheelFadeBottom: { position: 'absolute', left: 0, right: 0, bottom: 0, height: itemHeight * 1.5 },
-  tickWrap: { position: 'absolute', left: 8, top: 0, bottom: 0, justifyContent: 'center' },
-  tickLine: { height: 2, backgroundColor: '#9CA3AF', borderRadius: 2 },
-  wheelNeedle: { position: 'absolute', left: 8 + 36, width: 2, backgroundColor: '#EF4444', borderRadius: 2 },
-  tickLabelWrap: { position: 'absolute', top: 0, bottom: 0, justifyContent: 'center' },
-  tickLabelText: { fontSize: 10, color: '#6B7280' },
-  segmentRow: { flexDirection: 'row', backgroundColor: '#E5E7EB', borderRadius: 999, padding: 4, alignSelf: 'flex-start', gap: 4, marginTop: 8 },
-  segmentBtn: { paddingVertical: 8, paddingHorizontal: 14, borderRadius: 999 },
-  segmentBtnActive: { backgroundColor: '#FFFFFF' },
-  segmentText: { color: '#374151', fontWeight: '700' },
-  segmentTextActive: { color: '#111827' },
-  stepChips: { flexDirection: 'row', gap: 8, marginBottom: 10 },
-  stepChip: { backgroundColor: '#E5E7EB', borderRadius: 999, paddingVertical: 6, paddingHorizontal: 12 },
-  stepChipActive: { backgroundColor: '#03979022' },
-  stepChipText: { color: '#374151', fontWeight: '700' },
-  stepChipTextActive: { color: '#034b42' },
-  // Summary styles
-  summaryCard: { backgroundColor: '#FFFFFF', borderRadius: 16, paddingVertical: 8, paddingHorizontal: 12, borderWidth: 1, borderColor: '#E5E7EB' },
-  summaryRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 10 },
-  summaryLabelWrap: { flexDirection: 'row', alignItems: 'center' },
-  summaryLabel: { color: '#6B7280', fontSize: 14, fontWeight: '700' },
-  summaryValue: { color: '#111827', fontSize: 15, fontWeight: '800' },
-  summaryAltValue: { color: '#6B7280', fontSize: 12, fontWeight: '600' },
-  summaryDivider: { height: 1, backgroundColor: '#F3F4F6' },
+  container: {
+    flex: 1,
+    backgroundColor: '#FFFFFF',
+    position: 'relative'
+  },
+  title: {
+    fontSize: 32,
+    fontWeight: '900',
+    color: '#0F172A',
+    lineHeight: 38,
+    letterSpacing: -0.5,
+    textAlign: 'center'
+  },
+  subtitle: {
+    fontSize: 16,
+    color: '#64748B',
+    fontWeight: '500',
+    lineHeight: 24,
+    marginTop: 6,
+    textAlign: 'center'
+  },
+  label: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#64748B',
+    marginBottom: 8,
+    textAlign: 'center'
+  },
+  languageGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 12,
+    paddingTop: 10
+  },
+  langCard: {
+    width: (width - 52) / 2,
+    aspectRatio: 0.95,
+    borderRadius: 30,
+    borderWidth: 1.5,
+    padding: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.05,
+    shadowRadius: 10,
+    elevation: 2,
+  },
+  flagCircle: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    backgroundColor: '#FFF',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 12,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 5,
+  },
+  flagLarge: { fontSize: 30 },
+  langLabel: { fontSize: 14, fontWeight: '800', color: '#475569', textAlign: 'center' },
+  selectionDot: {
+    position: 'absolute',
+    top: 14,
+    right: 14,
+    backgroundColor: '#039790',
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 2,
+    borderColor: '#FFF'
+  },
+  genderCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 18,
+    borderRadius: 40,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 5 },
+    shadowOpacity: 0.05,
+    shadowRadius: 12,
+    elevation: 3,
+    overflow: 'hidden'
+  },
+  genderIconCircle: {
+    width: 64,
+    height: 64,
+    borderRadius: 22,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: 16
+  },
+  genderLabel: { fontSize: 18, fontWeight: '800', color: '#475569' },
+  genderSubLabel: { fontSize: 14, color: '#94A3B8', fontWeight: '500', marginTop: 3 },
+  selectionIndicator: { marginLeft: 10 },
+  input: {
+    flex: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 22,
+    fontSize: 20,
+    color: '#0F172A',
+    fontWeight: '700',
+    textAlign: 'center'
+  },
+  inputWrapper: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(241, 245, 249, 0.9)',
+    borderRadius: 24,
+    paddingHorizontal: 20,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    elevation: 2
+  },
+  ctaBtn: {
+    paddingVertical: 20,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 12,
+    borderRadius: 100
+  },
+  ctaText: { color: '#FFFFFF', fontSize: 20, fontWeight: '900', letterSpacing: 1.5 },
+
+  // Pro Pickers
+  proPickerContainer: {
+    height: itemHeight * visibleItems,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginVertical: 10,
+  },
+  proPickerGlass: {
+    flexDirection: 'row',
+    backgroundColor: 'rgba(255, 255, 255, 0.6)',
+    borderRadius: 32,
+    paddingHorizontal: 10,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.05,
+    shadowRadius: 20,
+    elevation: 5,
+  },
+  proPickerHighlight: {
+    position: 'absolute',
+    left: 2,
+    right: 2,
+    top: itemHeight * 2,
+    height: itemHeight,
+    backgroundColor: 'rgba(3, 151, 144, 0.08)',
+    borderRadius: 14,
+  },
+  proPickerDivider: {
+    width: 1,
+    height: '40%',
+    backgroundColor: 'rgba(0,0,0,0.05)',
+    marginTop: labelAreaHeight / 2 + 10,
+    alignSelf: 'center'
+  },
+  proWheelItem: {
+    height: itemHeight,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  proWheelText: {
+    fontSize: 24,
+    fontWeight: '800',
+    color: '#1E293B',
+  },
+  proPickerLabel: {
+    fontSize: 11,
+    fontWeight: '900',
+    color: '#94A3B8',
+    textTransform: 'uppercase',
+    letterSpacing: 1.5,
+  },
+  pickerTitleContainer: {
+    alignItems: 'center',
+    marginTop: 5,
+    marginBottom: 15
+  },
+  proDateBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(255,255,255,0.8)',
+    paddingLeft: 20,
+    paddingRight: 8,
+    paddingVertical: 8,
+    borderRadius: 24,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+  },
+  proDateDayMonth: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: '#039790',
+    marginRight: 12
+  },
+  proDateYearBadge: {
+    backgroundColor: '#039790',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 16,
+  },
+  proDateYearText: {
+    color: '#FFF',
+    fontSize: 16,
+    fontWeight: '900'
+  },
+  ageBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 10,
+    backgroundColor: '#F0FDFA',
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    borderRadius: 10,
+  },
+  ageBadgeText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#039790'
+  },
+  proValuePreview: {
+    fontSize: 48,
+    fontWeight: '900',
+    color: '#0F172A',
+    letterSpacing: -1
+  },
+  proValueUnit: {
+    fontSize: 20,
+    color: '#94A3B8',
+    fontWeight: '600'
+  },
+
+  segmentRow: {
+    flexDirection: 'row',
+    backgroundColor: '#F1F5F9',
+    borderRadius: 24,
+    padding: 6,
+    alignSelf: 'center',
+    gap: 8,
+    marginBottom: 20
+  },
+  segmentBtn: {
+    paddingVertical: 12,
+    paddingHorizontal: 28,
+    borderRadius: 18
+  },
+  segmentBtnActive: {
+    backgroundColor: '#FFFFFF',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.1,
+    shadowRadius: 8,
+    elevation: 3
+  },
+  segmentText: {
+    color: '#94A3B8',
+    fontWeight: '700',
+    fontSize: 14
+  },
+  segmentTextActive: {
+    color: '#0F172A'
+  },
+  summaryCard: {
+    backgroundColor: 'rgba(255,255,255,0.85)',
+    borderRadius: 35,
+    padding: 24,
+    shadowColor: '#039790',
+    shadowOffset: { width: 0, height: 15 },
+    shadowOpacity: 0.15,
+    shadowRadius: 30,
+    elevation: 5
+  },
+  summaryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 16
+  },
+  summaryLabelWrap: {
+    flexDirection: 'row',
+    alignItems: 'center'
+  },
+  summaryIconBox: {
+    width: 36,
+    height: 36,
+    borderRadius: 12,
+    backgroundColor: '#F0FDFA',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: 12
+  },
+  summaryLabel: {
+    color: '#64748B',
+    fontSize: 15,
+    fontWeight: '700'
+  },
+  summaryValue: {
+    color: '#0F172A',
+    fontSize: 16,
+    fontWeight: '900'
+  },
+  summaryDivider: {
+    height: 1,
+    backgroundColor: 'rgba(0,0,0,0.03)',
+    marginHorizontal: 10
+  },
+  flagSmall: {
+    fontSize: 18,
+  },
+  // Terms Styles
+  termsCard: {
+    backgroundColor: '#FFF',
+    borderRadius: 24,
+    padding: 20,
+    marginTop: 20,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.05,
+    shadowRadius: 10,
+    elevation: 2
+  },
+  checkboxRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginBottom: 20
+  },
+  checkbox: {
+    width: 24,
+    height: 24,
+    borderRadius: 6,
+    borderWidth: 2,
+    borderColor: '#039790',
+    justifyContent: 'center',
+    alignItems: 'center'
+  },
+  checkboxActive: {
+    backgroundColor: '#039790'
+  },
+  termsText: {
+    flex: 1,
+    fontSize: 14,
+    color: '#1E293B',
+    lineHeight: 20,
+    fontWeight: '600'
+  },
+  linksContainer: {
+    gap: 12,
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
+    paddingTop: 15
+  },
+  linkBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8
+  },
+  linkText: {
+    fontSize: 14,
+    color: '#039790',
+    fontWeight: '700',
+    textDecorationLine: 'underline'
+  }
 });

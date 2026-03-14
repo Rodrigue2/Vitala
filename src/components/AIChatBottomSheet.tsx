@@ -145,6 +145,7 @@ export const AIChatBottomSheet: React.FC<AIChatBottomSheetProps> = ({ visible, o
             transparent
             visible={visible}
             animationType="none"
+            statusBarTranslucent
             onRequestClose={onClose}
         >
             <View style={styles.overlay}>
@@ -152,30 +153,32 @@ export const AIChatBottomSheet: React.FC<AIChatBottomSheetProps> = ({ visible, o
                     <View style={styles.backdrop} />
                 </TouchableWithoutFeedback>
 
-                <Animated.View
-                    style={[
-                        styles.sheet,
-                        { transform: [{ translateY: slideAnim }] }
-                    ]}
+                {/* KeyboardAvoidingView enveloppe le sheet entier */}
+                <KeyboardAvoidingView
+                    behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+                    style={styles.kavWrapper}
                 >
-                    {/* Handle bar */}
-                    <View style={styles.header}>
-                        <View style={styles.handle} />
-                        <Text style={styles.title}>Dr Esdras (IA)</Text>
-                        <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
-                            <Ionicons name="close" size={24} color="#6B7280" />
-                        </TouchableOpacity>
-                    </View>
-
-                    {/* Chat Content */}
-                    <KeyboardAvoidingView
-                        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-                        style={{ flex: 1 }}
+                    <Animated.View
+                        style={[
+                            styles.sheet,
+                            { transform: [{ translateY: slideAnim }] }
+                        ]}
                     >
+                        {/* Handle bar */}
+                        <View style={styles.header}>
+                            <View style={styles.handle} />
+                            <Text style={styles.title}>Dr Esdras (IA)</Text>
+                            <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
+                                <Ionicons name="close" size={24} color="#6B7280" />
+                            </TouchableOpacity>
+                        </View>
+
+                        {/* Chat Content */}
                         <ScrollView
                             ref={scrollViewRef}
                             style={styles.messagesContainer}
                             contentContainerStyle={{ padding: 16, paddingBottom: 24 }}
+                            keyboardShouldPersistTaps="handled"
                         >
                             {messages.length === 0 && (
                                 <Text style={styles.emptyText}>
@@ -219,6 +222,7 @@ export const AIChatBottomSheet: React.FC<AIChatBottomSheetProps> = ({ visible, o
                                 placeholder="Message Dr Esdras..."
                                 placeholderTextColor="#9CA3AF"
                                 onSubmitEditing={handleSend}
+                                multiline
                             />
                             <TouchableOpacity
                                 style={[styles.sendBtn, !inputText.trim() && styles.sendBtnDisabled]}
@@ -228,9 +232,9 @@ export const AIChatBottomSheet: React.FC<AIChatBottomSheetProps> = ({ visible, o
                                 <Ionicons name="send" size={20} color="#fff" />
                             </TouchableOpacity>
                         </View>
-                    </KeyboardAvoidingView>
 
-                </Animated.View>
+                    </Animated.View>
+                </KeyboardAvoidingView>
             </View>
         </Modal>
     );
@@ -243,13 +247,17 @@ const styles = StyleSheet.create({
         justifyContent: 'flex-end',
     },
     backdrop: {
-        flex: 1,
+        ...StyleSheet.absoluteFillObject,
+    },
+    // KeyboardAvoidingView wrapper pour le sheet entier
+    kavWrapper: {
+        justifyContent: 'flex-end',
     },
     sheet: {
         backgroundColor: '#fff',
         borderTopLeftRadius: 24,
         borderTopRightRadius: 24,
-        height: '75%', // Occupies 75% of screen
+        height: SCREEN_HEIGHT * 0.75,
         ...Platform.select({
             ios: {
                 shadowColor: '#000',

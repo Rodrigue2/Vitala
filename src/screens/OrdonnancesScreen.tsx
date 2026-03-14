@@ -4,288 +4,411 @@ import {
   Text,
   StyleSheet,
   Pressable,
-  Animated,
-  Easing,
   ScrollView,
   Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { useNavigation } from '@react-navigation/native';
-
+import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import { PharmacyService, Ordonnance } from '../services/PharmacyService';
-import { useFocusEffect } from '@react-navigation/native';
+import { TreatmentService, Traitement } from '../services/TreatmentService';
+import { BackgroundOrbs } from '../components/BackgroundOrbs';
 
-// Types
 type EtatOrdonnance = 'en_attente' | 'demande_envoyee' | 'reponse_recue' | 'active' | 'archived';
-
-// Labels et couleurs
-const etatLabel: Record<EtatOrdonnance, string> = {
-  en_attente: 'En attente',
-  demande_envoyee: 'Envoyée',
-  reponse_recue: 'Réponse reçue',
-  active: 'Active',
-  archived: 'Archivée',
-};
-
-const etatColor: Record<EtatOrdonnance, string> = {
-  en_attente: '#FBBF24',
-  demande_envoyee: '#3B82F6',
-  reponse_recue: '#10B981',
-  active: '#10B981',
-  archived: '#9CA3AF',
-};
 
 const OrdonnancesScreen = () => {
   const navigation = useNavigation<any>();
-  const [fadeAnim] = useState(new Animated.Value(0));
   const [ordonnances, setOrdonnances] = useState<Ordonnance[]>([]);
+  const [traitements, setTraitements] = useState<Traitement[]>([]);
   const [loading, setLoading] = useState(true);
+  const [activeTab, setActiveTab] = useState<'Toutes' | 'En cours' | 'Archivées' | 'Traitement'>('Toutes');
+  const [selectedDay, setSelectedDay] = useState(new Date());
+  const [takenKeys, setTakenKeys] = useState<Set<string>>(new Set());
 
-  // KPIs
-  const total = ordonnances.length;
-  // TODO: Add real logic for 'enAttente' vs 'traitees' once we join with detail_demande
-  // For now, assume 'active' means 'en_attente' logic for demo
-  const enAttente = ordonnances.filter((o) => o.statut === 'active').length;
-  const traitees = ordonnances.filter((o) => o.statut === 'archived').length;
-
-  const loadOrdonnances = async () => {
+  const loadData = async () => {
     setLoading(true);
-    const data = await PharmacyService.getAllOrdonnances();
-    setOrdonnances(data);
+    const ordData = await PharmacyService.getAllOrdonnances();
+    setOrdonnances(ordData);
+
+    const trData = await TreatmentService.getAllTraitements();
+    setTraitements(trData.filter(t => t.statut !== 'termine' && t.statut !== 'suspendu'));
+
     setLoading(false);
   };
 
   useFocusEffect(
     React.useCallback(() => {
-      loadOrdonnances();
+      loadData();
+      setTakenKeys(new Set());
     }, [])
   );
 
-  React.useEffect(() => {
-    Animated.timing(fadeAnim, {
-      toValue: 1,
-      duration: 700,
-      easing: Easing.out(Easing.exp),
-      useNativeDriver: true,
-    }).start();
-  }, []);
+  const toggleTaken = async (id: number, period: string, day: Date) => {
+    const key = `${id}-${period}-${day.toDateString()}`;
+    await TreatmentService.recordPrise(id, 'pris');
+    setTakenKeys(prev => new Set([...prev, key]));
+  };
 
-  const renderListItem = (item: Ordonnance) => {
-    const formattedDate = new Date(item.date_creation).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
-    const statut = item.statut as EtatOrdonnance;
+  const getPeriod = (time: string) => {
+    const hour = parseInt(time.split(':')[0]);
+    if (hour < 11) return 'Matin';
+    if (hour < 15) return 'Midi';
+    return 'Soir';
+  };
 
-    return (
-      <Pressable
-        key={item.id}
-        onPress={() => navigation.navigate('DetailOrdonnance', { id: item.id })}
-        style={({ pressed }) => [
-          styles.listItem,
-          pressed && { opacity: 0.9 },
-        ]}
-      >
-        <Ionicons name="document-text-outline" size={24} color={etatColor[statut] || '#666'} style={{ marginRight: 12 }} />
-        <View style={{ flex: 1 }}>
-          <Text style={styles.itemTitle}>Ordonnance #{item?.code_ordonnance || item.id}</Text>
-          <Text style={styles.itemSub}>{item.medecin} · {formattedDate}</Text>
-        </View>
-        <View style={[styles.statusBadge, { backgroundColor: etatColor[statut] || '#ccc' }]}>
-          <Text style={styles.statusText}>{etatLabel[statut] || statut}</Text>
-        </View>
-        <Ionicons name="chevron-forward" size={20} color="#9CA3AF" style={{ marginLeft: 8 }} />
-      </Pressable>
-    );
+  const getDayRange = (traitement: Traitement): Date[] => {
+    const startDate = traitement.date_debut ? new Date(traitement.date_debut) : new Date();
+    const days = traitement.duree_jours || 7;
+    return Array.from({ length: days }, (_, i) => {
+      const d = new Date(startDate);
+      d.setDate(startDate.getDate() + i);
+      return d;
+    });
+  };
+
+  const getFirstTreatmentDays = (): Date[] => {
+    if (traitements.length === 0) return [];
+    const earliest = traitements.reduce((min, t) => {
+      const d = t.date_debut ? new Date(t.date_debut) : new Date();
+      return d < min ? d : min;
+    }, new Date());
+    const maxEnd = traitements.reduce((max, t) => {
+      const start = t.date_debut ? new Date(t.date_debut) : new Date();
+      start.setDate(start.getDate() + (t.duree_jours || 7) - 1);
+      return start > max ? start : max;
+    }, new Date(0));
+    const days: Date[] = [];
+    const cur = new Date(earliest);
+    while (cur <= maxEnd) {
+      days.push(new Date(cur));
+      cur.setDate(cur.getDate() + 1);
+    }
+    return days;
+  };
+
+  const isSameDay = (a: Date, b: Date) =>
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate();
+
+  const filtered = ordonnances.filter(o => {
+    if (activeTab === 'Toutes') return true;
+    if (activeTab === 'En cours') return o.statut !== 'archived';
+    if (activeTab === 'Archivées') return o.statut === 'archived';
+    return true;
+  });
+
+  const getStatusInfo = (statut: string) => {
+    switch (statut) {
+      case 'en_attente': return { label: 'En attente', color: '#F59E0B', bg: '#FFFBEB' };
+      case 'active': return { label: 'Active', color: '#10B981', bg: '#ECFDF5' };
+      case 'archived': return { label: 'Archivée', color: '#64748B', bg: '#F1F5F9' };
+      default: return { label: 'Inconnu', color: '#6B7280', bg: '#F3F4F6' };
+    }
   };
 
   return (
-    <SafeAreaView style={styles.container}>
-      <Animated.View style={[styles.header, { opacity: fadeAnim, transform: [{ translateY: fadeAnim.interpolate({ inputRange: [0, 1], outputRange: [20, 0] }) }] }]}>
-        <View style={styles.headerLeft}>
-          <Pressable onPress={() => navigation.goBack()} style={styles.backButton} accessibilityLabel="Retour">
-            <Ionicons name="arrow-back" size={22} color="#111" />
+    <View style={styles.container}>
+      <BackgroundOrbs />
+      <SafeAreaView style={{ flex: 1 }}>
+        <View style={styles.headerRow}>
+          <Pressable onPress={() => navigation.goBack()} style={styles.backButton}>
+            <Ionicons name="arrow-back" size={24} color="#1E293B" />
           </Pressable>
-          <Text style={[styles.title, { marginLeft: 8 }]}>Mes ordonnances</Text>
+          <Text style={styles.headerTitle}>Mes Ordonnances</Text>
+          <View style={{ width: 40 }} />
         </View>
 
-      </Animated.View>
-
-      <View style={styles.kpiRow}>
-        <View style={styles.kpiBox}>
-          <Text style={styles.kpiLabel}>Total</Text>
-          <Text style={styles.kpiValue}>{total}</Text>
-        </View>
-        <View style={styles.kpiBox}>
-          <Text style={styles.kpiLabel}>En attente</Text>
-          <Text style={[styles.kpiValue, { color: '#FBBF24' }]}>{enAttente}</Text>
-        </View>
-        <View style={styles.kpiBox}>
-          <Text style={styles.kpiLabel}>Traitées</Text>
-          <Text style={[styles.kpiValue, { color: '#10B981' }]}>{traitees}</Text>
-        </View>
-      </View>
-
-      <Animated.View style={{ flex: 1, opacity: fadeAnim, transform: [{ translateY: fadeAnim.interpolate({ inputRange: [0, 1], outputRange: [10, 0] }) }] }}>
-        <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-          <Text style={styles.sectionTitle}>Mes ordonnances ({ordonnances.length})</Text>
-          <View style={styles.listContainer}>
-            {loading ? (
-              <View style={{ padding: 20, alignItems: 'center' }}><Text>Chargement...</Text></View>
-            ) : (
-              ordonnances.length > 0 ? ordonnances.map(renderListItem) : <Text style={{ padding: 20, textAlign: 'center', color: '#666' }}>Aucune ordonnance trouvée.</Text>
-            )}
+        {/* KPI Cards */}
+        {activeTab !== 'Traitement' && (
+          <View style={styles.kpiContainer}>
+            <View style={styles.kpiCard}>
+              <View style={[styles.kpiIcon, { backgroundColor: '#ECFDF5' }]}>
+                <Ionicons name="document-text" size={20} color="#10B981" />
+              </View>
+              <Text style={styles.kpiValue}>{ordonnances.length}</Text>
+              <Text style={styles.kpiLabel}>Total</Text>
+            </View>
+            <View style={styles.kpiCard}>
+              <View style={[styles.kpiIcon, { backgroundColor: '#FFFBEB' }]}>
+                <Ionicons name="time" size={20} color="#F59E0B" />
+              </View>
+              <Text style={styles.kpiValue}>{ordonnances.filter(o => o.statut !== 'archived').length}</Text>
+              <Text style={styles.kpiLabel}>En cours</Text>
+            </View>
           </View>
+        )}
+
+        {/* Tab Filters */}
+        <View style={styles.tabsContainer}>
+          {['Toutes', 'En cours', 'Archivées', 'Traitement'].map(tab => (
+            <Pressable
+              key={tab}
+              onPress={() => setActiveTab(tab as any)}
+              style={[styles.tab, activeTab === tab && styles.tabActive]}
+            >
+              <Text style={[styles.tabText, activeTab === tab && styles.tabTextActive]}>{tab}</Text>
+            </Pressable>
+          ))}
+        </View>
+
+        <ScrollView contentContainerStyle={{ paddingBottom: 100 }} showsVerticalScrollIndicator={false}>
+
+          {/* Active Treatments Section (Schedule View) */}
+          {activeTab === 'Traitement' && (
+            <View style={{ marginTop: 10, paddingBottom: 10 }}>
+              {loading ? (
+                <Text style={{ textAlign: 'center', marginTop: 40, color: '#64748B' }}>Chargement...</Text>
+              ) : traitements.length === 0 ? (
+                <View style={styles.emptyState}>
+                  <Ionicons name="medical-outline" size={48} color="#CBD5E1" />
+                  <Text style={styles.emptyText}>Aucun traitement actif.{"\n"}Activez une ordonnance pour commencer.</Text>
+                </View>
+              ) : (
+                <>
+                  {/* Day Picker */}
+                  <View style={[styles.sectionHeader, { marginBottom: 8 }]}>
+                    <Text style={styles.sectionTitleHeader}>Programme de Traitement</Text>
+                  </View>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 24, paddingBottom: 12 }}>
+                    {getFirstTreatmentDays().map((day, i) => {
+                      const isSelected = isSameDay(day, selectedDay);
+                      const isToday = isSameDay(day, new Date());
+                      return (
+                        <Pressable
+                          key={i}
+                          onPress={() => setSelectedDay(day)}
+                          style={[
+                            styles.dayPill,
+                            isSelected && styles.dayPillSelected,
+                            isToday && !isSelected && styles.dayPillToday
+                          ]}
+                        >
+                          <Text style={[styles.dayLabel, isSelected && { color: '#FFF' }]}>
+                            {day.toLocaleDateString('fr-FR', { weekday: 'short' }).replace('.', '')}
+                          </Text>
+                          <Text style={[styles.dayNum, isSelected && { color: '#FFF' }]}>
+                            {day.getDate()}
+                          </Text>
+                          {isToday && !isSelected && <View style={styles.todayDot} />}
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+
+                  {/* Medications for selected day by period */}
+                  {['Matin', 'Midi', 'Soir'].map(period => {
+                    const filtered = traitements.filter(t => {
+                      const start = t.date_debut ? new Date(t.date_debut) : new Date();
+                      const end = new Date(start);
+                      end.setDate(start.getDate() + (t.duree_jours || 7) - 1);
+                      const inRange = selectedDay >= start && selectedDay <= end;
+                      const hasPeriod = (t.rappels || []).some(r => getPeriod(r) === period);
+                      return inRange && hasPeriod;
+                    });
+                    if (filtered.length === 0) return null;
+
+                    return (
+                      <View key={period} style={styles.section}>
+                        <Text style={styles.sectionTitle}>{period}</Text>
+                        {filtered.map(t => {
+                          const doseKey = `${t.id}-${period}-${selectedDay.toDateString()}`;
+                          const taken = takenKeys.has(doseKey);
+                          return (
+                            <Pressable
+                              key={`${t.id}-${period}`}
+                              onPress={() => navigation.navigate('SuiviTraitement', { id: t.id, nom: t.nom_medicament, detail: t.dosage })}
+                              style={[styles.medCard, taken && { opacity: 0.7 }]}
+                            >
+                              <View style={styles.medTimeBox}>
+                                <Text style={styles.medTime}>{(t.rappels || []).find(r => getPeriod(r) === period)}</Text>
+                              </View>
+                              <View style={{ flex: 1, marginLeft: 16 }}>
+                                <Text style={[styles.medName, taken && { textDecorationLine: 'line-through', color: '#94A3B8' }]}>{t.nom_medicament}</Text>
+                                <Text style={styles.medDose}>{t.dosage}</Text>
+                              </View>
+                              <Pressable
+                                onPress={(e) => { e.stopPropagation(); if (!taken) toggleTaken(t.id, period, selectedDay); }}
+                                style={[styles.checkBox, taken && styles.checkBoxActive]}
+                              >
+                                {taken && <Ionicons name="checkmark" size={16} color="#FFF" />}
+                              </Pressable>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                    );
+                  })}
+                </>
+              )}
+            </View>
+          )}
+
+          {activeTab !== 'Traitement' && (
+            <View style={{ paddingHorizontal: 24 }}>
+              <Text style={[styles.sectionTitleHeader, { marginBottom: 12 }]}>Historique des Ordonnances</Text>
+              {loading ? (
+                <Text style={{ textAlign: 'center', marginTop: 40, color: '#64748B' }}>Chargement...</Text>
+              ) : filtered.length === 0 ? (
+                <View style={styles.emptyState}>
+                  <Ionicons name="folder-open-outline" size={48} color="#CBD5E1" />
+                  <Text style={styles.emptyText}>Aucune ordonnance trouvée</Text>
+                </View>
+              ) : (
+                filtered.map(item => {
+                  const status = getStatusInfo(item.statut);
+                  return (
+                    <Pressable
+                      key={item.id}
+                      onPress={() => navigation.navigate('DetailOrdonnance', { id: item.id })}
+                      style={styles.card}
+                    >
+                      <View style={styles.cardLeft}>
+                        <View style={styles.docIcon}>
+                          <Ionicons name="document-text" size={24} color="#039790" />
+                        </View>
+                      </View>
+                      <View style={styles.cardBody}>
+                        <Text style={styles.cardTitle}>Ordonnance #{item.code_ordonnance || item.id}</Text>
+                        <Text style={styles.cardSub}>Dr. {item.medecin || 'Inconnu'}</Text>
+                        <Text style={styles.cardDate}>{new Date(item.date_creation).toLocaleDateString('fr-FR')}</Text>
+                      </View>
+                      <View style={styles.cardRight}>
+                        <View style={[styles.badge, { backgroundColor: status.bg }]}>
+                          <Text style={[styles.badgeText, { color: status.color }]}>{status.label}</Text>
+                        </View>
+                        <Ionicons name="chevron-forward" size={20} color="#CBD5E1" style={{ marginTop: 8 }} />
+                      </View>
+                    </Pressable>
+                  );
+                })
+              )}
+            </View>
+          )}
         </ScrollView>
-      </Animated.View>
-    </SafeAreaView>
+      </SafeAreaView>
+    </View>
   );
 };
 
 export default OrdonnancesScreen;
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#F3F8F7',
-    paddingHorizontal: 20,
-    paddingTop: 20,
-  },
-  header: {
+  container: { flex: 1, backgroundColor: '#FFFFFF' },
+  headerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 24, paddingVertical: 10, marginBottom: 10 },
+  headerTitle: { fontSize: 18, fontWeight: '800', color: '#0F172A' },
+  backButton: { width: 44, height: 44, borderRadius: 22, backgroundColor: '#F1F5F9', alignItems: 'center', justifyContent: 'center' },
+
+  kpiContainer: {
     flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    paddingHorizontal: 24,
     marginBottom: 24,
+    gap: 12,
   },
-  headerLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  kpiCard: {
     flex: 1,
+    backgroundColor: '#FFFFFF',
+    padding: 16,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#F1F5F9',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.03,
+    shadowRadius: 6,
+    elevation: 2,
+    alignItems: 'center',
   },
-  title: {
-    fontSize: 28,
-    fontWeight: '900',
-    color: '#0B2221',
-  },
-  backButton: {
-    width: 40,
-    height: 40,
+  kpiIcon: { width: 32, height: 32, borderRadius: 10, alignItems: 'center', justifyContent: 'center', marginBottom: 8 },
+  kpiValue: { fontSize: 20, fontWeight: '800', color: '#0F172A' },
+  kpiLabel: { fontSize: 12, color: '#64748B', fontWeight: '500' },
+
+  tabsContainer: { flexDirection: 'row', paddingHorizontal: 24, marginBottom: 20, gap: 10 },
+  tab: { paddingVertical: 8, paddingHorizontal: 16, borderRadius: 20, backgroundColor: '#F1F5F9' },
+  tabActive: { backgroundColor: '#0F172A' },
+  tabText: { fontSize: 13, fontWeight: '600', color: '#64748B' },
+  tabTextActive: { color: '#FFF' },
+
+  card: {
+    flexDirection: 'row',
+    backgroundColor: '#FFFFFF',
     borderRadius: 20,
+    padding: 16,
+    marginBottom: 16,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.03,
+    shadowRadius: 10,
+    elevation: 2,
+    alignItems: 'center',
+  },
+  cardLeft: { marginRight: 16 },
+  docIcon: {
+    width: 48,
+    height: 48,
+    borderRadius: 16,
+    backgroundColor: '#F0FDFA',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#E5E7EB',
   },
-  newButton: {
+  cardBody: { flex: 1 },
+  cardTitle: { fontSize: 16, fontWeight: '700', color: '#0F172A', marginBottom: 4 },
+  cardSub: { fontSize: 14, color: '#64748B', fontWeight: '500' },
+  cardDate: { fontSize: 12, color: '#94A3B8', marginTop: 4 },
+  cardRight: { alignItems: 'flex-end' },
+  badge: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8 },
+  badgeText: { fontSize: 10, fontWeight: '700' },
+
+  emptyState: { alignItems: 'center', marginTop: 40, marginBottom: 40 },
+  emptyText: { marginTop: 16, color: '#94A3B8', fontSize: 16, fontWeight: '600' },
+
+  treatmentsSection: { marginBottom: 24 },
+  sectionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 24, marginBottom: 16 },
+  sectionTitleHeader: { fontSize: 18, fontWeight: '800', color: '#0F172A' },
+
+  section: { paddingHorizontal: 24, marginBottom: 24 },
+  sectionTitle: { fontSize: 16, fontWeight: '800', color: '#64748B', marginBottom: 12, textTransform: 'uppercase' },
+
+  medCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#039790',
-    paddingVertical: 10,
-    paddingHorizontal: 16,
+    backgroundColor: '#FFFFFF',
+    padding: 16,
     borderRadius: 20,
-    ...Platform.select({
-      ios: {
-        shadowColor: '#026c60',
-        shadowOpacity: 0.3,
-        shadowRadius: 10,
-        shadowOffset: { width: 0, height: 4 },
-      },
-      android: {
-        elevation: 5,
-      },
-      web: {
-        boxShadow: '0 4px 10px rgba(2, 108, 96, 0.3)',
-      }
-    }),
-  },
-  newButtonText: {
-    color: '#FFF',
-    fontSize: 14,
-    fontWeight: '700',
-    marginLeft: 8,
-  },
-  kpiRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: 20,
-  },
-  kpiBox: {
-    flex: 1,
-    backgroundColor: '#fff',
-    paddingVertical: 16,
-    paddingHorizontal: 12,
-    borderRadius: 16,
-    alignItems: 'center',
-    marginHorizontal: 4,
-    ...Platform.select({
-      ios: {
-        shadowColor: '#000',
-        shadowOpacity: 0.05,
-        shadowRadius: 6,
-        shadowOffset: { width: 0, height: 2 },
-      },
-      android: {
-        elevation: 4,
-      },
-      web: {
-        boxShadow: '0 2px 6px rgba(0, 0, 0, 0.05)',
-      }
-    }),
-  },
-  kpiLabel: {
-    fontSize: 14,
-    color: '#64748B',
-    marginBottom: 6,
-    fontWeight: '500',
-  },
-  kpiValue: {
-    fontSize: 22,
-    fontWeight: '800',
-    color: '#0B2221',
-  },
-  sectionTitle: {
-    fontSize: 18,
-    fontWeight: 'bold',
-    color: '#111',
     marginBottom: 12,
-  },
-  scrollContent: {
-    paddingBottom: 40,
-  },
-  listContainer: {
-    backgroundColor: '#F9FAFB',
-    borderRadius: 16,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    marginBottom: 24,
-  },
-  listItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FFF',
-    borderRadius: 12,
-    padding: 12,
-    marginBottom: 10,
-    ...Platform.select({
-      ios: {
-        shadowColor: '#000',
-        shadowOpacity: 0.03,
-        shadowRadius: 3,
-        shadowOffset: { width: 0, height: 1 },
-      },
-      android: {
-        elevation: 1,
-      },
-      web: {
-        boxShadow: '0 1px 3px rgba(0, 0, 0, 0.03)',
-      }
-    }),
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: '#E2E8F0',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.03,
+    shadowRadius: 6,
+    elevation: 2,
   },
-  itemTitle: { fontSize: 16, fontWeight: '600', color: '#111' },
-  itemSub: { fontSize: 13, color: '#6B7280' },
-  statusBadge: {
-    paddingVertical: 4,
-    paddingHorizontal: 8,
-    borderRadius: 10,
+  medTimeBox: { backgroundColor: '#F1F5F9', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 },
+  medTime: { fontSize: 12, fontWeight: '700', color: '#475569' },
+  medName: { fontSize: 16, fontWeight: '700', color: '#0F172A' },
+  medDose: { fontSize: 13, color: '#64748B' },
+
+  checkBox: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    borderWidth: 2,
+    borderColor: '#CBD5E1',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  statusText: { color: '#fff', fontSize: 11, fontWeight: '700' },
+  checkBoxActive: {
+    backgroundColor: '#10B981',
+    borderColor: '#10B981',
+  },
+
+  dayPill: { width: 48, height: 68, borderRadius: 24, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: '#F1F5F9', marginRight: 8, position: 'relative' },
+  dayPillSelected: { backgroundColor: '#0F172A', borderColor: '#0F172A', shadowColor: '#000', shadowOpacity: 0.15, shadowRadius: 8, elevation: 4 },
+  dayPillToday: { borderColor: '#039790' },
+  dayLabel: { fontSize: 11, color: '#94A3B8', marginBottom: 4 },
+  dayNum: { fontSize: 16, fontWeight: '700', color: '#1E293B' },
+  todayDot: { width: 4, height: 4, borderRadius: 2, backgroundColor: '#039790', position: 'absolute', bottom: 6 },
 });

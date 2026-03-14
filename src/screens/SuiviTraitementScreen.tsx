@@ -1,97 +1,158 @@
 import React from 'react';
-import { View, Text, StyleSheet, ScrollView, Pressable, TextInput } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Pressable, TextInput, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../navigation/types';
+import { TreatmentService, Traitement } from '../services/TreatmentService';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'SuiviTraitement'>;
 
 export default function SuiviTraitementScreen({ route, navigation }: Props) {
-  const { id, nom, detail } = route.params;
-
-  // Etats simples pour un suivi local
-  const [doseParJour, setDoseParJour] = React.useState<number>(2);
-  const [priseEffectuee, setPriseEffectuee] = React.useState<boolean[]>(() => Array(7).fill(false)); // semaine courante
-  const [rappels, setRappels] = React.useState<string[]>(['08:00', '20:00']);
+  const { id } = route.params;
+  const [traitement, setTraitement] = React.useState<Traitement | null>(null);
+  const [rappels, setRappels] = React.useState<string[]>([]);
+  const [notes, setNotes] = React.useState('');
   const [newRappel, setNewRappel] = React.useState('');
-  const [notes, setNotes] = React.useState<string>('');
+  const [loading, setLoading] = React.useState(true);
+  const [saving, setSaving] = React.useState(false);
 
-  const jours = ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'];
+  React.useEffect(() => {
+    const load = async () => {
+      setLoading(true);
+      const t = await TreatmentService.getTraitementById(id);
+      if (t) {
+        setTraitement(t);
+        setRappels(t.rappels || []);
+        setNotes(t.notes || '');
+      }
+      setLoading(false);
+    };
+    load();
+  }, [id]);
 
-  const toggleJour = (idx: number) => {
-    setPriseEffectuee((prev) => {
-      const next = [...prev];
-      next[idx] = !next[idx];
-      return next;
-    });
+  const handleSave = async () => {
+    setSaving(true);
+    try {
+      await TreatmentService.updateTraitement(id, {
+        nom_medicament: traitement?.nom_medicament,
+        dosage: traitement?.dosage,
+        frequence_journaliere: rappels.length || traitement?.frequence_journaliere || 1,
+        rappels,
+        notes,
+        statut: traitement?.statut || 'actif',
+      });
+      Alert.alert('Succès', 'Les horaires ont été enregistrés.');
+    } catch (e) {
+      console.error(e);
+      Alert.alert('Erreur', "Impossible d'enregistrer les modifications.");
+    } finally {
+      setSaving(false);
+    }
   };
 
   const addRappel = () => {
     const t = newRappel.trim();
-    if (!t) return;
-    setRappels((prev) => Array.from(new Set([...prev, t])));
+    if (!t || !/^([0-1]?[0-9]|2[0-3]):[0-5][0-9]$/.test(t)) {
+      Alert.alert('Format invalide', 'Veuillez entrer une heure au format HH:mm (ex: 08:30)');
+      return;
+    }
+    setRappels(prev => Array.from(new Set([...prev, t])).sort());
     setNewRappel('');
   };
 
   const removeRappel = (t: string) => {
-    setRappels((prev) => prev.filter((x) => x !== t));
+    setRappels(prev => prev.filter(x => x !== t));
   };
+
+  if (loading) {
+    return (
+      <View style={[styles.container, { justifyContent: 'center', alignItems: 'center' }]}>
+        <Text>Chargement...</Text>
+      </View>
+    );
+  }
 
   return (
     <SafeAreaView style={styles.container}>
-      <ScrollView contentContainerStyle={{ paddingBottom: 28 }} showsVerticalScrollIndicator={false}>
+      <ScrollView contentContainerStyle={{ paddingBottom: 32 }} showsVerticalScrollIndicator={false}>
         {/* Header */}
         <View style={styles.headerRow}>
           <Pressable onPress={() => navigation.goBack()} style={styles.backButton} accessibilityLabel="Retour">
             <Ionicons name="arrow-back" size={22} color="#111" />
           </Pressable>
-          <Text style={[styles.title, { marginLeft: 8 }]} numberOfLines={1}>Suivi · {nom}</Text>
-        </View>
-        {!!detail && <Text style={styles.subtitle}>{detail}</Text>}
-
-        {/* Posologie */}
-        <View style={styles.card}>
-          <View style={styles.rowBetween}>
-            <Text style={styles.cardTitle}>Posologie</Text>
-            <Text style={styles.cardMeta}>{doseParJour}x/jour</Text>
+          <View style={{ flex: 1, marginLeft: 12 }}>
+            <Text style={styles.title} numberOfLines={1}>{traitement?.nom_medicament}</Text>
+            {!!traitement?.dosage && <Text style={styles.subtitle}>{traitement.dosage}</Text>}
           </View>
-          <View style={styles.stepperControls}>
-            <Pressable onPress={() => setDoseParJour((n) => Math.max(1, n - 1))} style={styles.stepBtn}><Ionicons name="remove" size={16} color="#111"/></Pressable>
-            <Text style={styles.stepVal}>{doseParJour}</Text>
-            <Pressable onPress={() => setDoseParJour((n) => Math.min(12, n + 1))} style={styles.stepBtn}><Ionicons name="add" size={16} color="#111"/></Pressable>
-          </View>
+          <Pressable onPress={handleSave} disabled={saving} style={styles.saveBtn}>
+            <Text style={styles.saveBtnText}>{saving ? '...' : 'ENREGISTRER'}</Text>
+          </Pressable>
         </View>
 
-        {/* Adhérence (semaine) */}
-        <Text style={styles.sectionTitle}>Adhérence (semaine)</Text>
-        <View style={styles.weekRow}>
-          {jours.map((j, idx) => (
-            <Pressable key={j} onPress={() => toggleJour(idx)} style={[styles.dayPill, priseEffectuee[idx] && styles.dayPillOn]}>
-              <Text style={[styles.dayText, priseEffectuee[idx] && { color: '#fff' }]}>{j}</Text>
-            </Pressable>
-          ))}
+        {/* Reminder info box */}
+        <View style={styles.infoBox}>
+          <Ionicons name="information-circle-outline" size={18} color="#039790" style={{ marginRight: 8 }} />
+          <Text style={styles.infoText}>
+            Modifiez ici les <Text style={{ fontWeight: '700' }}>heures de prise</Text> de ce médicament.
+            Les rappels seront mis à jour immédiatement.
+          </Text>
         </View>
 
-        {/* Rappels */}
-        <Text style={styles.sectionTitle}>Rappels</Text>
+        {/* Reminders */}
+        <Text style={styles.sectionTitle}>Heures de prise</Text>
         <View style={styles.card}>
+          {/* Current reminders */}
+          <View style={styles.tagsWrap}>
+            {rappels.length === 0 && (
+              <Text style={{ color: '#9CA3AF', fontStyle: 'italic', fontSize: 14 }}>Aucun rappel configuré.</Text>
+            )}
+            {rappels.map(r => (
+              <View key={r} style={styles.tagChip}>
+                <Ionicons name="time-outline" size={14} color="#039790" style={{ marginRight: 4 }} />
+                <Text style={styles.tagText}>{r}</Text>
+                <Pressable onPress={() => removeRappel(r)} style={styles.tagX} accessibilityLabel={`Supprimer ${r}`}>
+                  <Ionicons name="close-circle" size={16} color="#94A3B8" />
+                </Pressable>
+              </View>
+            ))}
+          </View>
+
+          {/* Add new reminder */}
           <View style={styles.addRow}>
             <TextInput
-              placeholder="HH:mm"
+              placeholder="Ajouter une heure (HH:mm)"
               value={newRappel}
               onChangeText={setNewRappel}
+              onSubmitEditing={addRappel}
               style={styles.input}
               placeholderTextColor="#9CA3AF"
+              keyboardType="numbers-and-punctuation"
+              returnKeyType="done"
             />
-            <Pressable onPress={addRappel} style={styles.addBtn}><Ionicons name="add" size={18} color="#fff"/></Pressable>
+            <Pressable onPress={addRappel} style={styles.addBtn} accessibilityLabel="Ajouter heure">
+              <Ionicons name="add" size={20} color="#fff" />
+            </Pressable>
           </View>
-          <View style={styles.tagsWrap}>
-            {rappels.map((t) => (
-              <View key={t} style={styles.tagChip}>
-                <Text style={styles.tagText}>{t}</Text>
-                <Pressable onPress={() => removeRappel(t)} style={styles.tagX}><Ionicons name="close" size={12} color="#6B7280"/></Pressable>
-              </View>
+        </View>
+
+        {/* Quick presets */}
+        <Text style={styles.sectionTitle}>Préréglages rapides</Text>
+        <View style={styles.card}>
+          <View style={styles.presetsWrap}>
+            {[
+              { label: '1×/jour (Matin)', times: ['08:00'] },
+              { label: '1×/jour (Soir)', times: ['20:00'] },
+              { label: '2×/jour', times: ['08:00', '20:00'] },
+              { label: '3×/jour', times: ['08:00', '13:00', '20:00'] },
+            ].map(preset => (
+              <Pressable
+                key={preset.label}
+                style={styles.presetChip}
+                onPress={() => setRappels(preset.times)}
+              >
+                <Text style={styles.presetText}>{preset.label}</Text>
+              </Pressable>
             ))}
           </View>
         </View>
@@ -100,7 +161,7 @@ export default function SuiviTraitementScreen({ route, navigation }: Props) {
         <Text style={styles.sectionTitle}>Notes</Text>
         <View style={styles.card}>
           <TextInput
-            placeholder="Observations, effets secondaires, recommandations…"
+            placeholder="Observations, effets secondaires…"
             value={notes}
             onChangeText={setNotes}
             style={styles.notesInput}
@@ -115,29 +176,32 @@ export default function SuiviTraitementScreen({ route, navigation }: Props) {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#FFFFFF', paddingHorizontal: 24, paddingTop: 16 },
-  headerRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 8 },
-  backButton: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: '#E5E7EB' },
-  title: { fontSize: 20, fontWeight: '900', color: '#0B2221', flexShrink: 1 },
-  subtitle: { fontSize: 14, color: '#6B7280', marginTop: 4, marginBottom: 12 },
-  sectionTitle: { fontSize: 16, fontWeight: '800', color: '#0B2221', marginTop: 10, marginBottom: 8 },
-  card: { backgroundColor: '#FFFFFF', borderRadius: 16, padding: 16, borderWidth: 1, borderColor: '#EEF2F7', marginBottom: 12 },
-  rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  cardTitle: { fontSize: 16, fontWeight: '800', color: '#0B2221' },
-  cardMeta: { fontSize: 14, color: '#6B7280', fontWeight: '700' },
-  stepperControls: { flexDirection: 'row', alignItems: 'center', marginTop: 8 },
-  stepBtn: { width: 36, height: 36, borderRadius: 18, backgroundColor: '#E5E7EB', alignItems: 'center', justifyContent: 'center', marginRight: 8 },
-  stepVal: { fontSize: 16, fontWeight: '800', color: '#111827', minWidth: 26, textAlign: 'center', marginRight: 8 },
-  weekRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  dayPill: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 16, borderWidth: 1, borderColor: '#E5E7EB', backgroundColor: '#F9FAFB' },
-  dayPillOn: { backgroundColor: '#034b42ff', borderColor: '#034b42ff' },
-  dayText: { fontSize: 13, color: '#374151', fontWeight: '700' },
-  addRow: { flexDirection: 'row', alignItems: 'center' },
-  input: { borderWidth: 1, borderColor: '#E5E7EB', borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8, width: 120, marginRight: 8, backgroundColor: '#fff', color: '#111' },
-  addBtn: { width: 38, height: 38, borderRadius: 19, backgroundColor: '#034b42ff', alignItems: 'center', justifyContent: 'center' },
-  tagsWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 },
-  tagChip: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#F3F4F6', borderRadius: 14, paddingHorizontal: 10, paddingVertical: 6 },
-  tagText: { fontSize: 12, color: '#374151', fontWeight: '700' },
-  tagX: { marginLeft: 6 },
-  notesInput: { minHeight: 100, textAlignVertical: 'top', color: '#111' },
+  container: { flex: 1, backgroundColor: '#FFFFFF', paddingHorizontal: 20, paddingTop: 8 },
+  headerRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 16 },
+  backButton: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F1F5F9' },
+  title: { fontSize: 18, fontWeight: '900', color: '#0B2221' },
+  subtitle: { fontSize: 13, color: '#6B7280', marginTop: 2 },
+  saveBtn: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8, backgroundColor: '#039790' },
+  saveBtnText: { color: '#FFF', fontWeight: '800', fontSize: 13 },
+
+  infoBox: { flexDirection: 'row', alignItems: 'flex-start', backgroundColor: '#F0FDFA', borderRadius: 12, padding: 12, marginBottom: 20 },
+  infoText: { flex: 1, fontSize: 13, color: '#374151', lineHeight: 18 },
+
+  sectionTitle: { fontSize: 14, fontWeight: '800', color: '#64748B', marginBottom: 8, textTransform: 'uppercase', letterSpacing: 0.5 },
+  card: { backgroundColor: '#FFFFFF', borderRadius: 16, padding: 16, borderWidth: 1, borderColor: '#EEF2F7', marginBottom: 20 },
+
+  tagsWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 },
+  tagChip: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#F0FDFA', borderRadius: 20, paddingHorizontal: 12, paddingVertical: 8, borderWidth: 1, borderColor: '#CCFBF1' },
+  tagText: { fontSize: 14, color: '#0F766E', fontWeight: '700', marginRight: 4 },
+  tagX: { marginLeft: 2 },
+
+  addRow: { flexDirection: 'row', alignItems: 'center', marginTop: 4 },
+  input: { flex: 1, borderWidth: 1, borderColor: '#E5E7EB', borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, marginRight: 10, backgroundColor: '#FAFAFA', color: '#111', fontSize: 15 },
+  addBtn: { width: 42, height: 42, borderRadius: 21, backgroundColor: '#039790', alignItems: 'center', justifyContent: 'center' },
+
+  presetsWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  presetChip: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 20, backgroundColor: '#F1F5F9', borderWidth: 1, borderColor: '#E2E8F0' },
+  presetText: { fontSize: 13, color: '#334155', fontWeight: '600' },
+
+  notesInput: { minHeight: 100, textAlignVertical: 'top', color: '#111', fontSize: 14, lineHeight: 20 },
 });

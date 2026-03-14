@@ -1,7 +1,6 @@
-// src/services/ai/OllamaService.ts
 import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-
+import { PatientSummaryService } from './PatientSummaryService';
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant';
   content: string;
@@ -16,6 +15,7 @@ export interface OllamaServiceOptions {
 export class OllamaService {
   private baseUrl: string;
   private model: string;
+  private userProfileContext: string | null = null;
   private systemPrompt: string | null = null;
   private history: ChatMessage[] = [];
   private memory: { summary?: string | null; last_updated?: string | null } = { summary: null, last_updated: null };
@@ -23,13 +23,14 @@ export class OllamaService {
   private memoryUpdateInterval = 5; // default, can be overridden by env
 
   constructor(opts?: OllamaServiceOptions) {
-    let defaultBaseUrl = 'http://10.0.2.2:11434/api';
+    let defaultBaseUrl = 'http://85.215.100.73:11434/api'; // Serveur distant Ollama
     if (Platform.OS === 'web' || Platform.OS === 'ios') {
-      defaultBaseUrl = 'http://127.0.0.1:11434/api';
+      // Sur web/ios, on garde l'IP distante car 127.0.0.1 ne fonctionnerait pas pour un serveur externe
+      defaultBaseUrl = 'http://85.215.100.73:11434/api';
     }
 
     this.baseUrl = opts?.baseUrl || (process.env.OLLAMA_API_BASE as string) || defaultBaseUrl;
-    this.model = opts?.model || 'llama3.2:latest';
+    this.model = opts?.model || 'llama3:latest'; // Utilisation du modèle llama3 disponible sur le serveur
   }
 
   /**
@@ -107,11 +108,19 @@ NOTE IMPORTANTE SUR LES NOTIFICATIONS : Lorsque l'utilisateur n'est pas dans l'�
       // ignore
     }
 
-    // allow override from env
+    // --- CHARGE LE DOSSIER MÉDICAL COMPLET DE L'UTILISATEUR ---
     try {
-      const envVal = (process.env.OLLAMA_MEMORY_UPDATE_INTERVAL as any) || undefined;
-      if (envVal) this.memoryUpdateInterval = parseInt(envVal, 10) || this.memoryUpdateInterval;
-    } catch (e) { }
+      this.userProfileContext = await PatientSummaryService.getFullPatientSummary();
+      console.log('✅ Dossier médical injecté dans le contexte IA');
+    } catch (_e) {
+      console.warn('⚠️ Impossible de charger le dossier médical complet:', _e);
+      // Fallback sur AsyncStorage si le nouveau service échoue
+      const profileRaw = await AsyncStorage.getItem('user_profile_local');
+      if (profileRaw) {
+        const p = JSON.parse(profileRaw);
+        this.userProfileContext = `CONTEXTE PATIENT PRINCIPAL:\n- Nom: ${p.prenom} ${p.nom}\n- Age: ${p.age} ans\n- Sexe: ${p.sexe}\n- Poids: ${p.poids}kg\n- Taille: ${p.taille}cm`;
+      }
+    }
   }
 
   startConversation(clearHistory = false) {
@@ -130,10 +139,23 @@ NOTE IMPORTANTE SUR LES NOTIFICATIONS : Lorsque l'utilisateur n'est pas dans l'�
     const userMsg: ChatMessage = { role: 'user', content: userText, timestamp: new Date().toISOString() };
     this.history.push(userMsg);
 
-    // build payload
+    // Prepare messages for Ollama with Context
+    let apiMessages: ChatMessage[] = [];
+
+    // 1. Add System Prompt + User Context
+    let fullSystemPrompt = this.systemPrompt || "Tu es Dr. Esdras, un assistant médical virtuel.";
+    if (this.userProfileContext) {
+      fullSystemPrompt += `\n\n${this.userProfileContext}`;
+    }
+    apiMessages.push({ role: 'system', content: fullSystemPrompt });
+
+    // 2. Add History (excluding redundant system prompt)
+    const conversationHistory = this.history.filter(m => m.role !== 'system');
+    apiMessages = [...apiMessages, ...conversationHistory];
+
     const payload = {
       model: this.model,
-      messages: this.history.map(m => ({ role: m.role, content: m.content })),
+      messages: apiMessages,
       stream: false
     };
 
@@ -142,7 +164,7 @@ NOTE IMPORTANTE SUR LES NOTIFICATIONS : Lorsque l'utilisateur n'est pas dans l'�
 
       // Setup timeout
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 60000); // 60s timeout for llama3.2
+      const timeoutId = setTimeout(() => controller.abort(), 10000); // Shorter timeout for faster fallback
 
       const resp = await fetch(this.baseUrl.replace(/\/+$/, '') + '/chat', {
         method: 'POST',
@@ -154,47 +176,61 @@ NOTE IMPORTANTE SUR LES NOTIFICATIONS : Lorsque l'utilisateur n'est pas dans l'�
       clearTimeout(timeoutId);
 
       if (!resp.ok) {
-        const txt = await resp.text();
-        console.error(`[Ollama] HTTP Error ${resp.status}:`, txt);
-        throw new Error(`Ollama Error (${resp.status}): ${txt}`);
+        throw new Error(`Ollama HTTP Error ${resp.status}`);
       }
 
       const jr = await resp.json();
-      console.log('[Ollama] Response received:', JSON.stringify(jr).substring(0, 200));
-
-      let assistantContent = '';
-      if (jr?.message?.content) {
-        assistantContent = jr.message.content;
-      } else if (jr?.response) {
-        assistantContent = jr.response;
-      } else {
-        assistantContent = JSON.stringify(jr);
-      }
+      const assistantContent = jr?.message?.content || jr?.response || "Erreur de lecture.";
 
       const assistantMsg: ChatMessage = { role: 'assistant', content: assistantContent, timestamp: new Date().toISOString() };
       this.history.push(assistantMsg);
-
-      // persist history asynchronously (fire-and-forget)
-      try {
-        AsyncStorage.setItem('ollama_chat_history', JSON.stringify(this.history));
-      } catch (e) {
-        // ignore
-      }
-
-      // Update memory bookkeeping and possibly trigger async memory summarization
-      try {
-        // increment when a user message was sent (we count above when pushing userMsg)
-        this.userMessagesSinceMemory += 1;
-        this.maybeUpdateMemoryAsync();
-      } catch (e) {
-        // ignore
-      }
-
+      this.persistData();
       return assistantContent;
+
     } catch (error) {
-      console.error('OllamaService.sendMessage error:', error);
-      throw error;
+      console.warn('[Ollama] Failed, falling back to SimpleGPTService:', error);
+
+      // FALLBACK TO SIMPLE GPT SERVICE
+      try {
+        const { SimpleGPTService } = require('./SimpleGPTService');
+        const simpleGpt = new SimpleGPTService();
+
+        // Convert history for SimpleGPT
+        const simpleContext = this.history
+          .filter(m => m.role !== 'system')
+          .slice(-5)
+          .map(m => ({
+            role: m.role === 'assistant' ? 'assistant' : 'user',
+            content: m.content,
+            timestamp: new Date(m.timestamp || Date.now())
+          }));
+
+        const response = await simpleGpt.sendMessage(userText, simpleContext);
+
+        const assistantContent = response.message;
+        const assistantMsg: ChatMessage = {
+          role: 'assistant',
+          content: assistantContent,
+          timestamp: new Date().toISOString()
+        };
+
+        this.history.push(assistantMsg);
+        this.persistData();
+
+        return assistantContent;
+      } catch (fallbackError) {
+        console.error('[Ollama Fallback] Failed too:', fallbackError);
+        const errorMsg = "Je rencontre une difficulté technique pour me connecter à mes serveurs. Veuillez vérifier votre connexion internet.";
+        this.history.push({ role: 'assistant', content: errorMsg, timestamp: new Date().toISOString() });
+        return errorMsg;
+      }
     }
+  }
+
+  private async persistData() {
+    try {
+      AsyncStorage.setItem('ollama_chat_history', JSON.stringify(this.history));
+    } catch (e) { }
   }
 
   getMemory() {
@@ -205,9 +241,7 @@ NOTE IMPORTANTE SUR LES NOTIFICATIONS : Lorsque l'utilisateur n'est pas dans l'�
     this.memory = { summary: null, last_updated: null };
     try {
       await AsyncStorage.removeItem('ollama_memory');
-    } catch (e) {
-      // ignore
-    }
+    } catch (e) { }
   }
 
   private async maybeUpdateMemoryAsync() {

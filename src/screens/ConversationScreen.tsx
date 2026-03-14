@@ -1,6 +1,6 @@
 // src/screens/ConversationScreen.tsx
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   View,
   Text,
@@ -11,49 +11,195 @@ import {
   KeyboardAvoidingView,
   Platform,
   Animated,
+  Alert,
+  Image,
+  Modal,
+  Pressable,
+  Dimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { LinearGradient } from 'expo-linear-gradient';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../navigation/types';
 import useOllamaChat from '../hooks/useOllamaChat';
-import { ChatMessage } from '../services/ai/OllamaService';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useAI } from '../context/AIContext';
+
+// Imports conditionnels pour natives libs
+let Audio: any = null;
+let DocumentPicker: any = null;
+let ImagePicker: any = null;
+
+try { Audio = require('expo-av').Audio; } catch (e) { }
+try { DocumentPicker = require('expo-document-picker'); } catch (e) { }
+try { ImagePicker = require('expo-image-picker'); } catch (e) { }
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Conversation'>;
+
+interface Attachment {
+  type: 'image' | 'document' | 'audio';
+  uri: string;
+  name?: string;
+}
 
 interface Message {
   id: string;
   text: string;
   isAI: boolean;
   timestamp: Date;
-  showInput?: {
-    type: 'text' | 'number';
-    placeholder: string;
-    field: string;
-  };
+  attachment?: Attachment;
 }
 
-interface UserData {
-  nom?: string;
-  prenom?: string;
-  poids?: string;
-  taille?: string;
-  groupeSanguin?: string;
-  age?: string;
-  telephone?: string;
+interface ArchivedDiscussion {
+  id: string;
+  title: string;
+  messages: Message[];
+  timestamp: string;
 }
 
-const ConversationScreen = ({ navigation }: Props) => {
+const DRAWER_WIDTH = Math.min(Dimensions.get('window').width * 0.78, 300);
+
+const ConversationScreen = ({ navigation, route }: Props) => {
   const [messages, setMessages] = useState<Message[]>([]);
-  const [userData, setUserData] = useState<UserData>({});
-  const [currentField, setCurrentField] = useState<string | null>(null);
   const [inputValue, setInputValue] = useState('');
-  const [onboardingComplete, setOnboardingComplete] = useState(false);
   const [isTyping, setIsTyping] = useState(false);
+  const [isRecording, setIsRecording] = useState(false);
+  const [recording, setRecording] = useState<any>(null);
+  const [showAttachMenu, setShowAttachMenu] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [recentConversations, setRecentConversations] = useState<ArchivedDiscussion[]>([]);
+  const drawerAnim = useRef(new Animated.Value(-DRAWER_WIDTH)).current;
+  const overlayAnim = useRef(new Animated.Value(0)).current;
   const typingAnimation = useRef(new Animated.Value(1)).current;
+  const recordingAnim = useRef(new Animated.Value(1)).current;
 
-  // Animation pulsante pour l'indicateur de frappe
+  const { messages: serviceMessages, isLoading: serviceLoading, sendMessage, resetConversation } = useOllamaChat();
+  const { setHasUnreadAIResponse } = useAI();
+  const scrollViewRef = useRef<ScrollView>(null);
+
+  // Clear unread pulse on mount
+  useEffect(() => {
+    setHasUnreadAIResponse(false);
+    loadRecentConversations();
+
+    // Check for initial context from home screen
+    const { initialQuestion, initialResponse } = route.params || {};
+    if (initialQuestion && initialResponse) {
+      handleInitialContext(initialQuestion, initialResponse);
+    }
+  }, []);
+
+  const handleInitialContext = async (question: string, response: string) => {
+    // 1. Archive current discussion if exists
+    if (messages.length > 0) {
+      const firstUserMsg = messages.find(m => !m.isAI)?.text || 'Discussion';
+      const newArchive: ArchivedDiscussion = {
+        id: Date.now().toString(),
+        title: firstUserMsg.substring(0, 40) + (firstUserMsg.length > 40 ? '...' : ''),
+        messages: [...messages],
+        timestamp: new Date().toISOString(),
+      };
+      const raw = await AsyncStorage.getItem('vitala_recent_discussions');
+      const recent = raw ? JSON.parse(raw) : [];
+      const updated = [newArchive, ...recent].slice(0, 10);
+      await saveRecentConversations(updated);
+    }
+
+    // 2. Reset and Pre-fill
+    resetConversation(true);
+    
+    const msg1: Message = {
+      id: 'init-ai-' + Date.now(),
+      text: question,
+      isAI: true,
+      timestamp: new Date(),
+    };
+    const msg2: Message = {
+      id: 'init-user-' + Date.now(),
+      text: response,
+      isAI: false,
+      timestamp: new Date(),
+    };
+
+    setMessages([msg1, msg2]);
+
+    // Send the response to the service to trigger the flow
+    setIsTyping(true);
+    try {
+      const reply = await sendMessage(response);
+      setIsTyping(false);
+      addMessage(reply, true);
+    } catch {
+      setIsTyping(false);
+      addMessage('⚠️ Erreur de connexion.', true);
+    }
+  };
+
+  const loadRecentConversations = async () => {
+    try {
+      const raw = await AsyncStorage.getItem('vitala_recent_discussions');
+      if (raw) {
+        setRecentConversations(JSON.parse(raw));
+      }
+    } catch (e) {
+      console.warn('Error loading recent discussions:', e);
+    }
+  };
+
+  const saveRecentConversations = async (updated: ArchivedDiscussion[]) => {
+    try {
+      await AsyncStorage.setItem('vitala_recent_discussions', JSON.stringify(updated));
+      setRecentConversations(updated);
+    } catch (e) {
+      console.warn('Error saving recent discussions:', e);
+    }
+  };
+
+  const handleNewDiscussion = async () => {
+    if (messages.length > 0) {
+      // Archive current
+      const firstUserMsg = messages.find(m => !m.isAI)?.text || 'Discussion';
+      const newArchive: ArchivedDiscussion = {
+        id: Date.now().toString(),
+        title: firstUserMsg.substring(0, 40) + (firstUserMsg.length > 40 ? '...' : ''),
+        messages: [...messages],
+        timestamp: new Date().toISOString(),
+      };
+
+      const updated = [newArchive, ...recentConversations].slice(0, 10);
+      await saveRecentConversations(updated);
+    }
+
+    // Reset service and local state
+    setMessages([]);
+    setInputValue('');
+    resetConversation(true); // clear history in OllamaService
+    closeDrawer();
+  };
+
+  const loadArchivedDiscussion = (discussion: ArchivedDiscussion) => {
+    setMessages(discussion.messages);
+    // Note: We might want to sync this back to the service history too if we want AI to have context
+    closeDrawer();
+  };
+
+  // ── Ouverture / Fermeture du Drawer ──
+  const openDrawer = () => {
+    setDrawerOpen(true);
+    Animated.parallel([
+      Animated.spring(drawerAnim, { toValue: 0, useNativeDriver: true, tension: 65, friction: 11 }),
+      Animated.timing(overlayAnim, { toValue: 1, duration: 250, useNativeDriver: true }),
+    ]).start();
+  };
+
+  const closeDrawer = () => {
+    Animated.parallel([
+      Animated.spring(drawerAnim, { toValue: -DRAWER_WIDTH, useNativeDriver: true, tension: 65, friction: 11 }),
+      Animated.timing(overlayAnim, { toValue: 0, duration: 200, useNativeDriver: true }),
+    ]).start(() => setDrawerOpen(false));
+  };
+
+  // ── Pulsation de l'indicateur de frappe ──
   useEffect(() => {
     let mounted = true;
     if (isTyping) {
@@ -66,191 +212,47 @@ const ConversationScreen = ({ navigation }: Props) => {
       };
       loop();
     } else {
-      // reset to default scale
       Animated.timing(typingAnimation, { toValue: 1, duration: 200, useNativeDriver: Platform.OS !== 'web' }).start();
     }
     return () => { mounted = false; };
   }, [isTyping, typingAnimation]);
 
-  const { messages: serviceMessages, isLoading: serviceLoading, sendMessage, resetConversation } = useOllamaChat();
-  const scrollViewRef = useRef<ScrollView>(null);
+  // ── Animation pulsante pour enregistrement ──
+  useEffect(() => {
+    let mounted = true;
+    if (isRecording) {
+      const pulse = () => {
+        if (!mounted) return;
+        Animated.sequence([
+          Animated.timing(recordingAnim, { toValue: 1.3, duration: 500, useNativeDriver: Platform.OS !== 'web' }),
+          Animated.timing(recordingAnim, { toValue: 1, duration: 500, useNativeDriver: Platform.OS !== 'web' }),
+        ]).start(() => pulse());
+      };
+      pulse();
+    } else {
+      recordingAnim.setValue(1);
+    }
+    return () => { mounted = false; };
+  }, [isRecording, recordingAnim]);
 
-  const onboardingFlow = [
-    { field: 'prenom', question: 'Quel est votre prénom pour personnaliser nos échanges ?', type: 'text' as const },
-    { field: 'age', question: 'Quel âge avez-vous ? (pour adapter mes conseils)', type: 'number' as const },
-  ];
-
-  const addMessage = (text: string, isAI: boolean, showInput?: Message['showInput']) => {
-    const newMessage: Message = {
-      id: Date.now().toString(),
+  const addMessage = useCallback((text: string, isAI: boolean, attachment?: Attachment) => {
+    setMessages(prev => [...prev, {
+      id: Date.now().toString() + Math.random(),
       text,
       isAI,
       timestamp: new Date(),
-      showInput,
-    };
-    setMessages(prev => [...prev, newMessage]);
-  };
-
-  const startOnboarding = () => {
-    addMessage('Bonjour et bienvenue ! 👋 Je suis Dr Esdras, votre assistant IA médical.', true);
-    setTimeout(() => {
-      addMessage('🤖 Pour activer mon IA médicale, j\'ai juste besoin de 2 informations rapides !', true);
-      setTimeout(() => {
-        askNextQuestion();
-      }, 1000);
-    }, 1500);
-  };
-
-  const askNextQuestion = () => {
-    const missingFields = onboardingFlow.filter(item => !userData[item.field as keyof UserData]);
-
-    if (missingFields.length === 0) {
-      completeOnboarding();
-      return;
-    }
-
-    const nextField = missingFields[0];
-    setCurrentField(nextField.field);
-
-    addMessage(nextField.question, true, {
-      type: nextField.type,
-      placeholder: `Votre ${nextField.field}`,
-      field: nextField.field,
-    });
-  };
-
-  const completeOnboarding = () => {
-    setOnboardingComplete(true);
-    setCurrentField(null);
-    addMessage(`Parfait ${userData.prenom} ! 🎉 Je vous connais maintenant un peu mieux.`, true);
-    setTimeout(() => {
-      addMessage(`🤖 Mode IA activé - Vous pouvez maintenant me poser toutes vos questions médicales !
-
-💬 Essayez par exemple :
-• "J'ai de la fièvre et mal à la gorge"
-• "J'ai des douleurs abdominales"
-• "Quels sont les symptômes de la grippe ?"
-• "Je veux des conseils sur l'alimentation"
-• "Je ressens du stress, que faire ?"
-
-Comment puis-je vous aider ?`, true);
-    }, 1500);
-  };
-
-  const handleInputSubmit = async () => {
-    if (!inputValue.trim()) return;
-
-    // Si on est en onboarding
-    if (currentField) {
-      await handleOnboardingInput();
-      return;
-    }
-
-    // Si on est en conversation libre avec GPT
-    if (onboardingComplete) {
-      await handleGPTConversation();
-      return;
-    }
-  };
-
-  const handleOnboardingInput = async () => {
-    if (!currentField) return;
-
-    // Validation spéciale pour l'âge
-    if (currentField === 'age') {
-      const age = parseInt(inputValue);
-      if (age < 18) {
-        addMessage('Je suis désolé, cette application est réservée aux personnes majeures (18 ans et plus).', true);
-        return;
-      }
-    }
-
-    // Validation groupe sanguin
-    if (currentField === 'groupeSanguin') {
-      const validGroups = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
-      if (!validGroups.includes(inputValue.toUpperCase())) {
-        addMessage('Veuillez entrer un groupe sanguin valide : A+, A-, B+, B-, AB+, AB-, O+, O-', true);
-        return;
-      }
-    }
-
-    // Enregistrer la réponse
-    setUserData(prev => ({
-      ...prev,
-      [currentField]: inputValue,
-    }));
-
-    // Ajouter le message utilisateur
-    addMessage(inputValue, false);
-
-    // Réinitialiser l'input
-    setInputValue('');
-
-    // Message de confirmation
-    setTimeout(() => {
-      addMessage('Merci ! 👍', true);
-      setTimeout(() => {
-        askNextQuestion();
-      }, 800);
-    }, 500);
-  };
-
-  const handleGPTConversation = async () => {
-    const userMessage = inputValue.trim();
-
-    // Ajouter le message utilisateur
-    addMessage(userMessage, false);
-
-    // Ajouter à l'historique pour le contexte
-    const newUserMessage: ChatMessage = {
-      role: 'user',
-      content: userMessage,
-      timestamp: new Date().toISOString()
-    };
-
-    // Optimistically add the user message to UI
-    setMessages(prev => [...prev, { id: Date.now().toString(), text: userMessage, isAI: false, timestamp: new Date() }]);
-
-    // Réinitialiser l'input
-    setInputValue('');
-
-    // Afficher l'indicateur de frappe
-    setIsTyping(true);
-    addMessage('🤖 Dr Esdras analyse votre message...', true);
-
-    try {
-      const assistantText = await sendMessage(userMessage);
-      // Supprimer le message de "analyse"
-      setMessages(prev => prev.slice(0, -1));
-      setIsTyping(false);
-
-      // Ajouter la réponse de l'IA
-      addMessage(assistantText, true);
-
-      // Optionnel: récupérer l'historique complet depuis le service (pour debug)
-      // const hist = getHistory();
-    } catch (err) {
-      setMessages(prev => prev.slice(0, -1));
-      setIsTyping(false);
-      addMessage('⚠️ Erreur de connexion au service Ollama. Vérifiez la configuration.', true);
-      console.error('❌ OllamaService error:', err);
-    }
-  };
-
-  useEffect(() => {
-    startOnboarding();
+      attachment,
+    }]);
   }, []);
 
-  // keep UI messages synchronized with service persisted history when it changes
+  // ── Sync messages du service ──
   useEffect(() => {
-    // serviceMessages contains system/user/assistant messages; we only merge assistant/user into UI
     if (!serviceMessages || serviceMessages.length === 0) return;
-    // rebuild UI messages from service history (skip system messages)
     const uiMessages = serviceMessages.filter(m => m.role !== 'system').map((m, i) => ({
-      id: `${i}-${m.timestamp}`,
+      id: `svc-${i}-${m.timestamp}`,
       text: m.content,
       isAI: m.role === 'assistant',
-      timestamp: new Date(m.timestamp || Date.now())
+      timestamp: new Date(m.timestamp || Date.now()),
     }));
     setMessages(uiMessages);
   }, [serviceMessages]);
@@ -259,116 +261,479 @@ Comment puis-je vous aider ?`, true);
     scrollViewRef.current?.scrollToEnd({ animated: true });
   }, [messages]);
 
-  const renderMessage = (message: Message, index: number) => (
-    <View key={message.id + '-' + index} style={styles.messageContainer}>
-      {message.isAI && (
-        <View style={styles.aiAvatar}>
-          <Ionicons
-            name={isTyping && message.text.includes('analyse votre message') ? "hourglass-outline" : "sparkles"}
-            size={16}
-            color="#8B5CF6"
-          />
-        </View>
-      )}
-      <View style={[
-        styles.messageBubble,
-        message.isAI ? styles.aiMessageBubble : styles.userMessageBubble,
-        isTyping && message.text.includes('analyse votre message') && styles.typingBubble,
-      ]}>
-        {isTyping && message.text.includes('analyse votre message')
-          ? <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-            <Animated.View
-              style={{
-                width: 12,
-                height: 12,
-                borderRadius: 6,
-                backgroundColor: '#8B5CF6',
-                transform: [{ scale: typingAnimation }],
-                marginRight: 8,
-              }}
-            />
-            <Text style={[styles.messageText, styles.typingText, { color: '#374151' }]}>Dr Esdras écrit...</Text>
-          </View>
-          : <Text style={[
-            styles.messageText,
-            message.isAI ? styles.aiMessageText : styles.userMessageText,
-          ]}>
-            {message.text}
-          </Text>
+  // ── Envoi de texte ──
+  const handleSend = async (textToSend?: string) => {
+    const msg = (textToSend || inputValue).trim();
+    if (!msg) return;
+    setInputValue('');
+    addMessage(msg, false);
+    setIsTyping(true);
+    try {
+      const reply = await sendMessage(msg);
+      setIsTyping(false);
+      addMessage(reply, true);
+    } catch {
+      setIsTyping(false);
+      addMessage('⚠️ Erreur de connexion au service.', true);
+    }
+  };
+
+  // ── Enregistrement vocal ──
+  const startRecording = async () => {
+    if (!Audio) {
+      Alert.alert('Non supporté', "L'enregistrement audio est disponible uniquement sur mobile.");
+      return;
+    }
+    try {
+      await Audio.requestPermissionsAsync();
+      await Audio.setAudioModeAsync({ allowsRecordingIOS: true, playsInSilentModeIOS: true });
+      const { recording: rec } = await Audio.Recording.createAsync(
+        Audio.RecordingOptionsPresets.HIGH_QUALITY
+      );
+      setRecording(rec);
+      setIsRecording(true);
+    } catch (e) {
+      console.error('Erreur démarrage enregistrement:', e);
+      Alert.alert('Erreur', "Impossible de démarrer l'enregistrement.");
+    }
+  };
+
+  const stopRecording = async () => {
+    if (!recording) return;
+    try {
+      await recording.stopAndUnloadAsync();
+      const uri = recording.getURI();
+      setRecording(null);
+      setIsRecording(false);
+      if (uri) {
+        // On affiche le message vocal dans le chat
+        addMessage('[Message vocal 🎤]', false, { type: 'audio', uri, name: 'Message vocal' });
+        setIsTyping(true);
+        // Envoyer le texte au service (la transcription réelle nécessite une API Whisper)
+        try {
+          const reply = await sendMessage('[L\'utilisateur a envoyé un message vocal. Réponds avec bienveillance et demande de clarifier par texte si nécessaire.]');
+          setIsTyping(false);
+          addMessage(reply, true);
+        } catch {
+          setIsTyping(false);
+          addMessage('J\'ai bien reçu votre message vocal. Pourriez-vous taper votre question ? 🎙️', true);
         }
+      }
+    } catch (e) {
+      console.error('Erreur arrêt enregistrement:', e);
+      setIsRecording(false);
+      setRecording(null);
+    }
+  };
+
+  const handleMicPress = () => {
+    if (isRecording) stopRecording();
+    else startRecording();
+  };
+
+  // ── Sélection de fichier ──
+  const handlePickDocument = async () => {
+    setShowAttachMenu(false);
+    if (!DocumentPicker) {
+      Alert.alert('Non supporté', "La sélection de fichiers est disponible uniquement sur mobile.");
+      return;
+    }
+    try {
+      const result = await DocumentPicker.getDocumentAsync({ type: '*/*', copyToCacheDirectory: true });
+      if (!result.canceled && result.assets?.[0]) {
+        const file = result.assets[0];
+        addMessage(`[Fichier joint: ${file.name}] 📎`, false, { type: 'document', uri: file.uri, name: file.name });
+        setIsTyping(true);
+        try {
+          const reply = await sendMessage(`L'utilisateur a partagé un document nommé "${file.name}". Indique-lui que tu l'as reçu et propose ton aide à ce sujet.`);
+          setIsTyping(false);
+          addMessage(reply, true);
+        } catch {
+          setIsTyping(false);
+          addMessage(`J'ai bien reçu le document **${file.name}**. Que souhaitez-vous que j'analyse ? 📋`, true);
+        }
+      }
+    } catch (e) {
+      console.error('Erreur sélection document:', e);
+    }
+  };
+
+  // ── Sélection d'image ──
+  const handlePickImage = async () => {
+    setShowAttachMenu(false);
+    if (!ImagePicker) {
+      Alert.alert('Non supporté', "La sélection d'images est disponible uniquement sur mobile.");
+      return;
+    }
+    try {
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) {
+        Alert.alert('Permission refusée', "Veuillez autoriser l'accès à la galerie.");
+        return;
+      }
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        quality: 0.7,
+        allowsEditing: false,
+      });
+      if (!result.canceled && result.assets?.[0]) {
+        const img = result.assets[0];
+        addMessage('[Image partagée 🖼️]', false, { type: 'image', uri: img.uri, name: 'Image' });
+        setIsTyping(true);
+        try {
+          const reply = await sendMessage("L'utilisateur a partagé une image médicale (ordonnance, résultat d'examen, photo...). Dis-lui que tu l'as reçue et propose ton aide.");
+          setIsTyping(false);
+          addMessage(reply, true);
+        } catch {
+          setIsTyping(false);
+          addMessage("J'ai bien reçu votre image. Pouvez-vous me dire de quoi il s'agit ? 🔍", true);
+        }
+      }
+    } catch (e) {
+      console.error('Erreur sélection image:', e);
+    }
+  };
+
+  // ── Prendre une photo ──
+  const handleCamera = async () => {
+    setShowAttachMenu(false);
+    if (!ImagePicker) return;
+    try {
+      const permission = await ImagePicker.requestCameraPermissionsAsync();
+      if (!permission.granted) {
+        Alert.alert('Permission refusée', "Veuillez autoriser l'accès à la caméra.");
+        return;
+      }
+      const result = await ImagePicker.launchCameraAsync({ quality: 0.7 });
+      if (!result.canceled && result.assets?.[0]) {
+        const img = result.assets[0];
+        addMessage('[Photo prise 📷]', false, { type: 'image', uri: img.uri, name: 'Photo' });
+        setIsTyping(true);
+        try {
+          const reply = await sendMessage("L'utilisateur a pris une photo (peut-être d'une ordonnance, d'une blessure, etc.). Dis-lui que tu l'as reçue et propose ton aide médicale.");
+          setIsTyping(false);
+          addMessage(reply, true);
+        } catch {
+          setIsTyping(false);
+          addMessage("Photo reçue ! Comment puis-je vous aider avec cela ? 📷", true);
+        }
+      }
+    } catch (e) {
+      console.error('Erreur caméra:', e);
+    }
+  };
+
+  // ── Rendu pièce jointe ──
+  const renderAttachment = (attachment: Attachment) => {
+    if (attachment.type === 'image') {
+      return (
+        <Image
+          source={{ uri: attachment.uri }}
+          style={styles.attachmentImage}
+          resizeMode="cover"
+        />
+      );
+    }
+    const iconName = attachment.type === 'audio' ? 'mic-circle' : 'document-text';
+    const iconColor = attachment.type === 'audio' ? '#EF4444' : '#2563EB';
+    return (
+      <View style={styles.attachmentFile}>
+        <Ionicons name={iconName as any} size={28} color={iconColor} />
+        <Text style={styles.attachmentName} numberOfLines={1}>{attachment.name}</Text>
+      </View>
+    );
+  };
+
+  // ── Rendu bulle de message ──
+  const renderMessage = (message: Message, index: number) => (
+    <View key={message.id + index} style={[styles.messageRow, message.isAI ? styles.aiRow : styles.userRow]}>
+      <View style={[styles.messageBubble, message.isAI ? styles.aiBubble : styles.userBubble]}>
+        {message.attachment && renderAttachment(message.attachment)}
+        {message.text ? (
+          <Text style={[styles.messageText, message.isAI ? styles.aiText : styles.userText]}>
+            {message.text.replace('[Message vocal 🎤]', '').replace('[Image partagée 🖼️]', '').replace(/\[Fichier joint:.*?\]/, '').replace('[Photo prise 📷]', '').trim()}
+          </Text>
+        ) : null}
       </View>
     </View>
   );
 
+  // ── Empty state ──
+  const renderEmptyState = () => (
+    <View style={styles.emptyStateContainer}>
+      <Text style={styles.emptyTitle}>Comment puis-je{'\n'}vous aider ?</Text>
+      <Text style={styles.emptySubtitle}>Dr. Esdras a accès à votre dossier médical complet. 🩺</Text>
+    </View>
+  );
+
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity
-          style={styles.backButton}
-          onPress={() => navigation.goBack()}
-        >
-          <Ionicons name="arrow-back" size={24} color="#374151" />
+        <TouchableOpacity style={styles.headerButton} onPress={openDrawer}>
+          <Ionicons name="menu-outline" size={26} color="#111827" />
         </TouchableOpacity>
-        <Text style={styles.title}>Dr Esdras</Text>
+        <View style={styles.headerCenter}>
+          <Text style={styles.headerTitle}>Dr. Esdras</Text>
+          <View style={styles.onlineIndicator}>
+            <View style={styles.onlineDot} />
+            <Text style={styles.onlineText}>En ligne</Text>
+          </View>
+        </View>
+        <TouchableOpacity style={styles.headerButton} onPress={() => navigation.goBack()}>
+          <Ionicons name="close-outline" size={28} color="#4B5563" />
+        </TouchableOpacity>
       </View>
 
-      <KeyboardAvoidingView style={styles.chatContainer} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
-        {/* Messages */}
-        <ScrollView
-          ref={scrollViewRef}
-          style={styles.messagesContainer}
-          contentContainerStyle={styles.messagesContent}
-        >
-          {messages.map((message, index) => renderMessage(message, index))}
-        </ScrollView>
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'padding'}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? 20 : 0}
+      >
+        <View style={{ flex: 1, backgroundColor: '#FAFAFA' }}>
+          <Image 
+            source={require('../../assets/caducee.png')}
+            style={styles.chatWatermark}
+            resizeMode="contain"
+          />
+          <ScrollView
+            ref={scrollViewRef}
+            style={styles.messagesContainer}
+            contentContainerStyle={[styles.messagesContent, messages.length === 0 && { flex: 1 }]}
+            showsVerticalScrollIndicator={false}
+          >
+            {messages.length === 0 ? renderEmptyState() : messages.map((m, i) => renderMessage(m, i))}
+            {isTyping && (
+              <View style={[styles.messageRow, styles.aiRow]}>
+                <View style={[styles.messageBubble, styles.aiBubble, styles.typingBubble]}>
+                  <Animated.View style={{ transform: [{ scale: typingAnimation }] }}>
+                    <Ionicons name="ellipsis-horizontal" size={20} color="#4B5563" />
+                  </Animated.View>
+                </View>
+              </View>
+            )}
+          </ScrollView>
 
-        {/* Zone de saisie - Onboarding ou Conversation libre */}
-        {(currentField || onboardingComplete) && (
-          <View style={styles.inputContainer}>
-            <View style={styles.inputWrapper}>
+          {/* Zone saisie */}
+          <View style={styles.footer}>
+            <View style={styles.inputCard}>
               <TextInput
-                style={styles.textInput}
+                style={[styles.textInput, { maxHeight: 120 }]}
                 value={inputValue}
                 onChangeText={setInputValue}
-                placeholder={
-                  currentField
-                    ? `Entrez votre ${currentField}`
-                    : "Posez votre question médicale..."
-                }
+                placeholder="Message à Dr. Esdras..."
                 placeholderTextColor="#9CA3AF"
-                keyboardType={currentField && messages[messages.length - 1]?.showInput?.type === 'number' ? 'numeric' : 'default'}
-                autoFocus={currentField ? true : false}
-                onSubmitEditing={handleInputSubmit}
-                multiline={!currentField}
-                textAlignVertical={!currentField ? "top" : "center"}
-                editable={!isTyping}
+                multiline
               />
-              <TouchableOpacity
-                style={[styles.sendButton, (!inputValue.trim() || isTyping) && styles.sendButtonDisabled]}
-                onPress={handleInputSubmit}
-                disabled={!inputValue.trim() || isTyping}
-              >
-                <LinearGradient
-                  colors={(!inputValue.trim() || isTyping) ? ['#D1D5DB', '#D1D5DB'] : ['#8B5CF6', '#7C3AED']}
-                  style={styles.sendButtonGradient}
-                >
-                  <Ionicons
-                    name={isTyping ? "hourglass-outline" : "send"}
-                    size={20}
-                    color={(!inputValue.trim() || isTyping) ? '#9CA3AF' : '#FFFFFF'}
-                  />
-                </LinearGradient>
-              </TouchableOpacity>
+
+              <View style={styles.inputActionsRow}>
+                {/* Pills à gauche */}
+                <View style={styles.leftActions}>
+                  <TouchableOpacity style={styles.actionPill}>
+                    <Ionicons name="flash-outline" size={15} color="#4B5563" />
+                    <Text style={styles.actionText}>Réflexion</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={[styles.actionPill, styles.searchPill]}>
+                    <Ionicons name="search-outline" size={15} color="#1A56DB" />
+                    <Text style={[styles.actionText, { color: '#1A56DB' }]}>Rechercher</Text>
+                  </TouchableOpacity>
+                </View>
+
+                {/* Boutons à droite */}
+                <View style={styles.rightActions}>
+                  {/* Bouton Pièce jointe */}
+                  <TouchableOpacity
+                    style={styles.roundActionButton}
+                    onPress={() => setShowAttachMenu(true)}
+                  >
+                    <Ionicons name="add" size={22} color="#4B5563" />
+                  </TouchableOpacity>
+
+                  {/* Bouton Micro ou Envoyer */}
+                  {inputValue.trim() ? (
+                    <TouchableOpacity
+                      style={[styles.roundActionButton, styles.sendButton]}
+                      onPress={() => handleSend()}
+                      disabled={isTyping}
+                    >
+                      <Ionicons name="arrow-up" size={20} color="#FFFFFF" />
+                    </TouchableOpacity>
+                  ) : (
+                    <Animated.View style={{ transform: [{ scale: recordingAnim }] }}>
+                      <TouchableOpacity
+                        style={[styles.roundActionButton, isRecording && styles.recordingButton]}
+                        onPress={handleMicPress}
+                      >
+                        <Ionicons
+                          name={isRecording ? 'stop' : 'mic-outline'}
+                          size={20}
+                          color={isRecording ? '#FFFFFF' : '#4B5563'}
+                        />
+                      </TouchableOpacity>
+                    </Animated.View>
+                  )}
+                </View>
+              </View>
             </View>
-            {onboardingComplete && (
-              <Text style={styles.helpText}>
-                🤖 Propulsé par l'IA • Posez vos questions médicales
-              </Text>
+            {isRecording && (
+              <View style={styles.recordingIndicator}>
+                <View style={styles.recordingDot} />
+                <Text style={styles.recordingText}>Enregistrement en cours...</Text>
+                <Text style={styles.recordingHint}>Appuyez sur ⏹ pour envoyer</Text>
+              </View>
             )}
           </View>
-        )}
+        </View>
       </KeyboardAvoidingView>
+
+      {/* Modal Pièce jointe */}
+      <Modal
+        visible={showAttachMenu}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowAttachMenu(false)}
+      >
+        <Pressable style={styles.modalOverlay} onPress={() => setShowAttachMenu(false)}>
+          <View style={styles.attachMenuContainer}>
+            <Text style={styles.attachMenuTitle}>Joindre à la conversation</Text>
+
+            <TouchableOpacity style={styles.attachOption} onPress={handleCamera}>
+              <View style={[styles.attachIconContainer, { backgroundColor: '#F3F4F6' }]}>
+                <Ionicons name="camera" size={22} color="#374151" />
+              </View>
+              <View>
+                <Text style={styles.attachOptionTitle}>Prendre une photo</Text>
+                <Text style={styles.attachOptionSub}>Ordonnance, blessure, résultat...</Text>
+              </View>
+            </TouchableOpacity>
+
+            <TouchableOpacity style={styles.attachOption} onPress={handlePickImage}>
+              <View style={[styles.attachIconContainer, { backgroundColor: '#EFF6FF' }]}>
+                <Ionicons name="image" size={22} color="#1A56DB" />
+              </View>
+              <View>
+                <Text style={styles.attachOptionTitle}>Galerie de photos</Text>
+                <Text style={styles.attachOptionSub}>Sélectionner une image</Text>
+              </View>
+            </TouchableOpacity>
+
+            <TouchableOpacity style={styles.attachOption} onPress={handlePickDocument}>
+              <View style={[styles.attachIconContainer, { backgroundColor: '#EFF6FF' }]}>
+                <Ionicons name="document-text" size={22} color="#1A56DB" />
+              </View>
+              <View>
+                <Text style={styles.attachOptionTitle}>Fichier / Document</Text>
+                <Text style={styles.attachOptionSub}>PDF, Word, Excel...</Text>
+              </View>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.attachOption, { borderBottomWidth: 0 }]}
+              onPress={handleMicPress}
+            >
+              <View style={[styles.attachIconContainer, { backgroundColor: '#FFF1F2' }]}>
+                <Ionicons name="mic" size={22} color="#E11D48" />
+              </View>
+              <View>
+                <Text style={styles.attachOptionTitle}>Message vocal</Text>
+                <Text style={styles.attachOptionSub}>Enregistrer un audio</Text>
+              </View>
+            </TouchableOpacity>
+
+            <TouchableOpacity style={styles.cancelBtn} onPress={() => setShowAttachMenu(false)}>
+              <Text style={styles.cancelText}>Annuler</Text>
+            </TouchableOpacity>
+          </View>
+        </Pressable>
+      </Modal>
+
+      {/* ── Drawer coulissant ── */}
+      {drawerOpen && (
+        <>
+          {/* Overlay semi-transparent */}
+          <Animated.View
+            style={[styles.drawerOverlay, { opacity: overlayAnim }]}
+            pointerEvents="auto"
+          >
+            <Pressable style={{ flex: 1 }} onPress={closeDrawer} />
+          </Animated.View>
+
+          {/* Panneau du drawer */}
+          <Animated.View style={[styles.drawer, { transform: [{ translateX: drawerAnim }] }]}>
+            <SafeAreaView style={{ flex: 1 }} edges={['top', 'left', 'bottom']}>
+              {/* En-tête du drawer */}
+              <View style={styles.drawerHeader}>
+                <View style={styles.drawerAvatar}>
+                  <Ionicons name="medical" size={28} color="#1A56DB" />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.drawerName}>Dr. Esdras</Text>
+                  <Text style={styles.drawerSub}>Assistant médical IA</Text>
+                </View>
+                <TouchableOpacity onPress={closeDrawer} style={styles.drawerCloseBtn}>
+                  <Ionicons name="close" size={22} color="#6B7280" />
+                </TouchableOpacity>
+              </View>
+
+              <View style={styles.drawerDivider} />
+
+              {/* Nouvelle conversation */}
+              <TouchableOpacity
+                style={styles.drawerItem}
+                onPress={handleNewDiscussion}
+              >
+                <View style={styles.drawerItemIcon}>
+                  <Ionicons name="add-circle-outline" size={22} color="#1A56DB" />
+                </View>
+                <Text style={styles.drawerItemText}>Nouvelle discussion</Text>
+              </TouchableOpacity>
+
+              {/* Historique récent */}
+              <View style={styles.drawerSection}>
+                <Text style={styles.drawerSectionTitle}>RÉCENT</Text>
+                {recentConversations.length > 0 ? (
+                  recentConversations.map((disco) => (
+                    <TouchableOpacity 
+                      key={disco.id} 
+                      style={styles.drawerItem} 
+                      onPress={() => loadArchivedDiscussion(disco)}
+                    >
+                      <View style={styles.drawerItemIcon}>
+                        <Ionicons name="chatbubble-ellipses-outline" size={20} color="#6B7280" />
+                      </View>
+                      <Text style={styles.drawerItemText} numberOfLines={1}>
+                        {disco.title}
+                      </Text>
+                    </TouchableOpacity>
+                  ))
+                ) : (
+                  <Text style={styles.drawerEmpty}>Aucune conversation récente</Text>
+                )}
+              </View>
+
+              {/* Bas du drawer */}
+              <View style={styles.drawerFooter}>
+                <View style={styles.drawerDivider} />
+                <TouchableOpacity
+                  style={styles.drawerItem}
+                  onPress={() => { closeDrawer(); navigation.navigate('Profile' as any); }}
+                >
+                  <View style={styles.drawerItemIcon}>
+                    <Ionicons name="person-outline" size={20} color="#6B7280" />
+                  </View>
+                  <Text style={styles.drawerItemText}>Mon profil</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.drawerItem} onPress={closeDrawer}>
+                  <View style={styles.drawerItemIcon}>
+                    <Ionicons name="settings-outline" size={20} color="#6B7280" />
+                  </View>
+                  <Text style={styles.drawerItemText}>Paramètres</Text>
+                </TouchableOpacity>
+              </View>
+            </SafeAreaView>
+          </Animated.View>
+        </>
+      )}
     </SafeAreaView>
   );
 };
@@ -376,158 +741,369 @@ Comment puis-je vous aider ?`, true);
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#FFFFFF',
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingVertical: 15,
-    backgroundColor: 'white',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    backgroundColor: '#FFFFFF',
     borderBottomWidth: 1,
-    borderBottomColor: '#e5e7eb',
-    ...Platform.select({
-      ios: {
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 1 },
-        shadowOpacity: 0.1,
-        shadowRadius: 3,
-      },
-      android: {
-        elevation: 2,
-      },
-      default: {
-        // @ts-ignore
-        boxShadow: '0 1px 3px rgba(0, 0, 0, 0.1)',
-      }
-    })
+    borderBottomColor: '#F3F4F6',
   },
-  backButton: {
-    marginRight: 15,
-    padding: 5,
-  },
-  title: {
-    fontSize: 18,
-    fontWeight: '600',
-    color: '#1f2937',
-  },
-  chatContainer: {
-    flex: 1,
-  },
-  messagesContainer: {
-    flex: 1,
-    paddingHorizontal: 15,
-  },
-  messagesContent: {
-    paddingVertical: 20,
-  },
-  messageContainer: {
-    flexDirection: 'row',
-    marginVertical: 8,
-    alignItems: 'flex-end',
-  },
-  aiAvatar: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: '#F3F4F6',
+  headerButton: {
+    width: 40,
+    height: 40,
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 12,
-    marginBottom: 2,
   },
-  messageBubble: {
-    maxWidth: '80%',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderRadius: 20,
-    marginBottom: 4,
+  headerCenter: {
+    alignItems: 'center',
   },
-  aiMessageBubble: {
-    backgroundColor: '#FFFFFF',
-    borderBottomLeftRadius: 8,
-    ...Platform.select({
-      ios: {
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 1 },
-        shadowOpacity: 0.1,
-        shadowRadius: 2,
-      },
-      android: {
-        elevation: 1,
-      },
-      default: {
-        // @ts-ignore
-        boxShadow: '0 1px 2px rgba(0, 0, 0, 0.1)',
-      }
-    })
-  },
-  userMessageBubble: {
-    backgroundColor: '#8B5CF6',
-    borderBottomRightRadius: 8,
-    marginLeft: 'auto',
-    marginRight: 0,
-  },
-  messageText: {
+  headerTitle: {
     fontSize: 16,
-    lineHeight: 20,
+    fontWeight: '700',
+    color: '#111827',
+    letterSpacing: 0.2,
   },
-  aiMessageText: {
-    color: '#374151',
-  },
-  userMessageText: {
-    color: '#FFFFFF',
-  },
-  inputContainer: {
-    paddingHorizontal: 15,
-    paddingVertical: 15,
-    backgroundColor: '#FFFFFF',
-    borderTopWidth: 1,
-    borderTopColor: '#E5E7EB',
-  },
-  inputWrapper: {
+  onlineIndicator: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#F9FAFB',
-    borderRadius: 25,
-    paddingHorizontal: 15,
-    paddingVertical: 8,
+    gap: 4,
+    marginTop: 2,
+  },
+  onlineDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#10B981',
+  },
+  onlineText: {
+    fontSize: 11,
+    color: '#10B981',
+    fontWeight: '500',
+  },
+  messagesContainer: { flex: 1, backgroundColor: 'transparent' },
+  messagesContent: {
+    paddingHorizontal: 16,
+    paddingBottom: 20,
+    paddingTop: 16,
+  },
+  chatWatermark: {
+    position: 'absolute',
+    alignSelf: 'center',
+    top: '25%',
+    width: 320,
+    height: 320,
+    opacity: Platform.OS === 'ios' ? 0.12 : 0.08,
+    zIndex: 0,
+  },
+  emptyStateContainer: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: -40,
+  },
+  whaleLogoContainer: {
+    width: 120,
+    height: 120,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 20,
+    backgroundColor: '#EFF6FF',
+    borderRadius: 36,
+  },
+  whaleGlow: {
+    position: 'absolute',
+    width: 120,
+    height: 120,
+    borderRadius: 36,
+    backgroundColor: '#1A56DB',
+    opacity: 0,
+  },
+  emptyTitle: {
+    fontSize: 22,
+    fontWeight: '700',
+    color: '#111827',
+    textAlign: 'center',
+    lineHeight: 30,
+  },
+  emptySubtitle: {
+    marginTop: 10,
+    fontSize: 14,
+    color: '#9CA3AF',
+    textAlign: 'center',
+  },
+  messageRow: {
+    marginVertical: 4,
+    width: '100%',
+  },
+  aiRow: { alignItems: 'flex-start' },
+  userRow: { alignItems: 'flex-end' },
+  messageBubble: {
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 18,
+    maxWidth: '82%',
+  },
+  aiBubble: {
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: '#E5E7EB',
   },
-  textInput: {
-    flex: 1,
-    fontSize: 16,
+  userBubble: { backgroundColor: '#1A56DB' },
+  messageText: { fontSize: 15, lineHeight: 22 },
+  aiText: { color: '#1F2937' },
+  userText: { color: '#FFFFFF' },
+  typingBubble: { opacity: 0.7, paddingVertical: 8 },
+  attachmentImage: {
+    width: 200,
+    height: 140,
+    borderRadius: 12,
+    marginBottom: 6,
+  },
+  attachmentFile: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 4,
+    paddingHorizontal: 4,
+    marginBottom: 4,
+  },
+  attachmentName: {
+    fontSize: 14,
     color: '#374151',
-    paddingVertical: 8,
-    paddingHorizontal: 5,
+    maxWidth: 160,
   },
-  sendButton: {
-    marginLeft: 10,
+  footer: {
+    paddingHorizontal: 14,
+    paddingTop: 8,
+    paddingBottom: Platform.OS === 'ios' ? 12 : 20,
+    backgroundColor: '#FAFAFA',
+    borderTopWidth: 1,
+    borderTopColor: '#F3F4F6',
   },
-  sendButtonDisabled: {
-    opacity: 0.5,
+  inputCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 22,
+    paddingHorizontal: 14,
+    paddingTop: 10,
+    paddingBottom: 8,
+    borderWidth: 1.5,
+    borderColor: '#E5E7EB',
+    ...Platform.select({
+      ios: { shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 8 },
+      android: { elevation: 3 },
+      default: {},
+    }),
   },
-  sendButtonGradient: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+  textInput: {
+    fontSize: 16,
+    color: '#111827',
+    paddingHorizontal: 4,
+    paddingTop: 4,
+    paddingBottom: 8,
+    minHeight: 36,
+  },
+  inputActionsRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingTop: 4,
+    borderTopWidth: 1,
+    borderTopColor: '#F3F4F6',
+    marginTop: 4,
+  },
+  leftActions: { flexDirection: 'row', gap: 6 },
+  rightActions: { flexDirection: 'row', gap: 8, alignItems: 'center' },
+  actionPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F3F4F6',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 12,
+    gap: 4,
+  },
+  searchPill: { backgroundColor: '#EFF6FF' },
+  actionText: { fontSize: 13, fontWeight: '500', color: '#4B5563' },
+  roundActionButton: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: '#F3F4F6',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  typingBubble: {
-    opacity: 0.8,
-  },
-  typingText: {
-    fontStyle: 'italic',
-    opacity: 0.8,
-  },
-  helpText: {
-    fontSize: 12,
-    color: '#6B7280',
-    textAlign: 'center',
+  sendButton: { backgroundColor: '#1A56DB' },
+  recordingButton: { backgroundColor: '#E11D48' },
+  recordingIndicator: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
     marginTop: 8,
+    gap: 6,
+  },
+  recordingDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    backgroundColor: '#E11D48',
+  },
+  recordingText: { fontSize: 13, color: '#E11D48', fontWeight: '600' },
+  recordingHint: { fontSize: 11, color: '#9CA3AF' },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.35)',
+    justifyContent: 'flex-end',
+  },
+  attachMenuContainer: {
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    padding: 24,
+    paddingBottom: 44,
+  },
+  attachMenuTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#111827',
+    marginBottom: 20,
+    textAlign: 'center',
+    letterSpacing: 0.2,
+  },
+  attachOption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    paddingVertical: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F9FAFB',
+  },
+  attachIconContainer: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  attachOptionTitle: { fontSize: 15, fontWeight: '600', color: '#111827' },
+  attachOptionSub: { fontSize: 13, color: '#9CA3AF', marginTop: 1 },
+  cancelBtn: {
+    marginTop: 16,
+    paddingVertical: 14,
+    alignItems: 'center',
+    backgroundColor: '#F9FAFB',
+    borderRadius: 14,
+  },
+  cancelText: { fontSize: 16, fontWeight: '600', color: '#6B7280' },
+  drawerOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(0,0,0,0.4)',
+    zIndex: 100,
+  },
+  drawer: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    left: 0,
+    width: DRAWER_WIDTH,
+    backgroundColor: '#FFFFFF',
+    zIndex: 200,
+    ...Platform.select({
+      ios: { shadowColor: '#000', shadowOffset: { width: 4, height: 0 }, shadowOpacity: 0.15, shadowRadius: 16 },
+      android: { elevation: 16 },
+      default: {},
+    }),
+  },
+  drawerHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 20,
+    gap: 12,
+  },
+  drawerAvatar: {
+    width: 48,
+    height: 48,
+    borderRadius: 14,
+    backgroundColor: '#EFF6FF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  drawerName: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: '#111827',
+  },
+  drawerSub: {
+    fontSize: 12,
+    color: '#9CA3AF',
+    marginTop: 2,
+  },
+  drawerCloseBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#F3F4F6',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  drawerDivider: {
+    height: 1,
+    backgroundColor: '#F3F4F6',
+    marginHorizontal: 16,
+    marginVertical: 4,
+  },
+  drawerSection: {
+    paddingTop: 16,
+  },
+  drawerSectionTitle: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#9CA3AF',
+    letterSpacing: 0.8,
     paddingHorizontal: 20,
+    marginBottom: 4,
+  },
+  drawerItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    gap: 12,
+    borderRadius: 12,
+    marginHorizontal: 8,
+    marginVertical: 2,
+  },
+  drawerItemIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: '#F9FAFB',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  drawerItemText: {
+    fontSize: 15,
+    fontWeight: '500',
+    color: '#111827',
+    flex: 1,
+  },
+  drawerEmpty: {
+    fontSize: 13,
+    color: '#D1D5DB',
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+    fontStyle: 'italic',
+  },
+  drawerFooter: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    paddingBottom: 16,
   },
 });
 

@@ -1,5 +1,5 @@
 import { Platform } from 'react-native';
-import { getDBConnection } from './database';
+import { getDBConnection, getOrdonnanceDetails } from './database';
 import { Pharmacy } from '../types';
 
 // New types for Ordonnance flow
@@ -8,8 +8,19 @@ export interface Ordonnance {
     code_ordonnance: string;
     medecin: string;
     date_creation: string; // ISO String
-    statut: 'active' | 'archived';
+    statut: 'active' | 'archived' | 'en_cours' | 'termine';
     // In a real app, we would join with details here
+}
+
+export interface OrdonnanceDetail {
+    id: number;
+    code_ordonnance: string;
+    nom_medicament: string;
+    dosage: string;
+    posologie: string;
+    duree: string;
+    instructions: string;
+    prix: number;
 }
 
 export const PharmacyService = {
@@ -68,6 +79,7 @@ export const PharmacyService = {
         const db = await getDBConnection();
         try {
             const result = await db.getAllAsync<Ordonnance>('SELECT * FROM ordonnances ORDER BY date_creation DESC');
+            console.log('[PharmacyService] getAllOrdonnances result:', result);
             return result;
         } catch (error) {
             console.error('Error fetching all ordonnances:', error);
@@ -113,5 +125,30 @@ export const PharmacyService = {
             console.error('Error fetching demands:', error);
             return [];
         }
-    }
+    },
+
+    /**
+     * Récupère une ordonnance par son ID
+     */
+    getOrdonnanceById: async (id: number): Promise<Ordonnance | null> => {
+        const db = await getDBConnection();
+        try {
+            return await db.getFirstAsync<Ordonnance>('SELECT * FROM ordonnances WHERE id = ?', [id]);
+        } catch (error) {
+            console.error('Error fetching ordonnance by id:', error);
+            return null;
+        }
+    },
+
+    /**
+     * Récupère les détails d'une ordonnance
+     */
+    getOrdonnanceDetails: async (codeOrdonnance: string): Promise<OrdonnanceDetail[]> => {
+        try {
+            return await getOrdonnanceDetails(codeOrdonnance);
+        } catch (error) {
+            console.error('Error fetching details:', error);
+            return [];
+        }
+    },
 };

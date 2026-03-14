@@ -5,12 +5,47 @@ import { Ionicons } from '@expo/vector-icons';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../navigation/types';
 
+import { getActiveDossierCode, getRendezVousByDossier } from '../services/database';
+
 type Props = NativeStackScreenProps<RootStackParamList, 'HistoriqueRendezVous'>;
 
 export default function HistoriqueRendezVousScreen({ route, navigation }: Props) {
-  const { items } = route.params;
+  const { items: propItems } = route.params;
+  const [items, setItems] = React.useState<any[]>(propItems || []);
+  const [loading, setLoading] = React.useState(!propItems);
 
-  const parse = (s: string) => new Date(s.replace(' ', 'T'));
+  React.useEffect(() => {
+    if (!propItems || propItems.length === 0) {
+      loadData();
+    }
+  }, []);
+
+  const loadData = async () => {
+    try {
+      const code = await getActiveDossierCode();
+      if (code) {
+        const data = await getRendezVousByDossier(code);
+        const adapted = data.map((d: any) => ({
+          id: d.id,
+          date: d.date_heure,
+          note: d.motif,
+          clinique: d.nom_clinique || 'En ligne / Autre',
+          type_consultation: d.type_consultation,
+          modalite: d.modalite
+        }));
+        setItems(adapted);
+      }
+    } catch (e) {
+      console.error(e);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const parse = (s: string) => {
+    if (!s) return new Date();
+    return new Date(s.replace(' ', 'T'));
+  };
   const pastSorted = React.useMemo(() => items.slice().sort((a, b) => +parse(b.date) - +parse(a.date)), [items]);
 
   return (
@@ -24,19 +59,22 @@ export default function HistoriqueRendezVousScreen({ route, navigation }: Props)
         </View>
 
         <View style={styles.listContainer}>
-          {pastSorted.length === 0 && (
-            <Text style={{ color: '#6B7280' }}>Aucun rendez-vous passé.</Text>
+          {loading ? (
+            <Text style={{ textAlign: 'center', padding: 20, color: '#6B7280' }}>Chargement...</Text>
+          ) : pastSorted.length === 0 ? (
+            <Text style={{ textAlign: 'center', padding: 20, color: '#6B7280' }}>Aucun rendez-vous trouvé.</Text>
+          ) : (
+            pastSorted.map((a) => (
+              <Pressable key={a.id} style={styles.listItem} onPress={() => navigation.navigate('DetailRendezVous' as any, { id: a.id, date: a.date, note: a.note, clinique: a.clinique, type_consultation: a.type_consultation, modalite: a.modalite })}>
+                <Ionicons name="time-outline" size={20} color="#6B7280" style={{ marginRight: 10 }} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.itemTitle}>{a.date}</Text>
+                  {!!a.note && <Text style={styles.itemSub}>{a.note}</Text>}
+                </View>
+                <Ionicons name="chevron-forward" size={20} color="#9CA3AF" />
+              </Pressable>
+            ))
           )}
-          {pastSorted.map((a) => (
-            <Pressable key={a.id} style={styles.listItem} onPress={() => navigation.navigate('DetailRendezVous' as any, { id: a.id, date: a.date, note: a.note })}>
-              <Ionicons name="time-outline" size={20} color="#6B7280" style={{ marginRight: 10 }} />
-              <View style={{ flex: 1 }}>
-                <Text style={styles.itemTitle}>{a.date}</Text>
-                {!!a.note && <Text style={styles.itemSub}>{a.note}</Text>}
-              </View>
-              <Ionicons name="chevron-forward" size={20} color="#9CA3AF" />
-            </Pressable>
-          ))}
         </View>
       </ScrollView>
     </SafeAreaView>

@@ -73,7 +73,7 @@ export const AIInitializer: React.FC<Props> = ({ onInitialized }) => {
       // Progression automatique des étapes
       for (let i = 0; i < initializationSteps.length; i++) {
         setCurrentStep(i);
-        
+
         // Animation de progression
         Animated.timing(progressAnimation, {
           toValue: (i + 1) / initializationSteps.length,
@@ -87,7 +87,7 @@ export const AIInitializer: React.FC<Props> = ({ onInitialized }) => {
           console.log('🤖 Initialisation IA...');
         } else if (i === 1) {
           // Étape 2: Vérification des modèles
-          await modelManager.loadModelsState();
+          await modelManager.initializeEmbeddedModels();
           console.log('✅ Modèles vérifiés');
         } else if (i === 2) {
           // Étape 3: Configuration Dr Esdras
@@ -110,7 +110,7 @@ export const AIInitializer: React.FC<Props> = ({ onInitialized }) => {
     } catch (error) {
       console.error('❌ Erreur initialisation IA:', error);
       setError('Erreur d\'initialisation de l\'IA');
-      
+
       // Continuer même en cas d'erreur (mode fallback)
       setTimeout(() => {
         onInitialized(aiService, false);
@@ -124,20 +124,20 @@ export const AIInitializer: React.FC<Props> = ({ onInitialized }) => {
         colors={['#8B5CF6', '#7C3AED', '#6D28D9']}
         style={StyleSheet.absoluteFillObject}
       />
-      
+
       <View style={styles.content}>
         {/* Logo IA animé */}
-        <Animated.View 
+        <Animated.View
           style={[
             styles.logoContainer,
             { transform: [{ scale: pulseAnimation }] }
           ]}
         >
           <View style={styles.logoBackground}>
-            <Ionicons 
-              name="medical" 
-              size={60} 
-              color="#FFFFFF" 
+            <Ionicons
+              name="medical"
+              size={60}
+              color="#FFFFFF"
             />
           </View>
         </Animated.View>

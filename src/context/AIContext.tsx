@@ -9,6 +9,8 @@ interface AIContextType {
   isAIInitialized: boolean;
   activeNotification: string | null;
   preFilledMessage: string | null;
+  hasUnreadAIResponse: boolean;
+  setHasUnreadAIResponse: (val: boolean) => void;
   setAIService: (service: MedicalAIService, ready: boolean) => void;
   getAIStatus: () => AIStatus;
   setNotification: (text: string, duration?: number, preFill?: string) => void;
@@ -31,6 +33,7 @@ export const AIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [isAIInitialized, setIsAIInitialized] = useState(false);
   const [activeNotification, setActiveNotification] = useState<string | null>(null);
   const [preFilledMessage, setPreFilledMessage] = useState<string | null>(null);
+  const [hasUnreadAIResponse, setHasUnreadAIResponse] = useState(false);
   const [notificationTimer, setNotificationTimer] = useState<NodeJS.Timeout | null>(null);
 
   const setAIService = (service: MedicalAIService, ready: boolean) => {
@@ -60,6 +63,7 @@ export const AIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
     if (preFill) {
       setPreFilledMessage(preFill);
     }
+    setHasUnreadAIResponse(true);
 
     // Auto-clear notification after duration
     const timer = setTimeout(() => {
@@ -93,6 +97,8 @@ export const AIProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
       isAIInitialized,
       activeNotification,
       preFilledMessage,
+      hasUnreadAIResponse,
+      setHasUnreadAIResponse,
       setAIService,
       getAIStatus,
       setNotification,

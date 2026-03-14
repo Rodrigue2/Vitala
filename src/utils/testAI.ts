@@ -17,7 +17,7 @@ export class AITestSuite {
    */
   async runFullTest(): Promise<TestResult> {
     console.log('🧪 Début des tests IA...');
-    
+
     const results: TestResult = {
       success: false,
       tests: [],
@@ -45,11 +45,12 @@ export class AITestSuite {
     // Test 2: Gestionnaire de modèles
     try {
       console.log('Test 2: Gestionnaire de modèles...');
-      const models = await this.modelManager.loadModelsState();
+      await this.modelManager.initializeEmbeddedModels();
+      const stats = await this.modelManager.getModelsStats();
       results.tests.push({
         name: 'Gestionnaire de modèles',
-        passed: models.length > 0,
-        message: `${models.length} modèles disponibles`
+        passed: stats.totalModels > 0,
+        message: `${stats.totalModels} modèles disponibles`
       });
     } catch (error) {
       results.tests.push({
@@ -68,17 +69,17 @@ export class AITestSuite {
         age: 30,
         gender: 'Femme'
       });
-      
-      const passed = response.message.length > 0 && 
-                    response.confidence > 0 && 
-                    ['low', 'medium', 'high'].includes(response.riskLevel);
-      
+
+      const passed = response.message.length > 0 &&
+        response.confidence > 0 &&
+        ['low', 'medium', 'high'].includes(response.riskLevel);
+
       results.tests.push({
         name: 'Analyse médicale',
         passed,
         message: passed ? `Réponse générée: "${response.message.substring(0, 50)}..."` : 'Échec analyse'
       });
-      
+
       if (passed) {
         console.log('✅ Réponse IA reçue:', response.message);
         console.log('   Confiance:', response.confidence);
@@ -101,10 +102,10 @@ export class AITestSuite {
         age: 45,
         gender: 'Homme'
       });
-      
-      const passed = urgentResponse.urgencyDetected === true || 
-                    urgentResponse.riskLevel === 'high';
-      
+
+      const passed = urgentResponse.urgencyDetected === true ||
+        urgentResponse.riskLevel === 'high';
+
       results.tests.push({
         name: 'Détection d\'urgence',
         passed,
@@ -124,7 +125,7 @@ export class AITestSuite {
     results.success = passedTests === totalTests;
 
     console.log(`\n🏁 Tests terminés: ${passedTests}/${totalTests} réussis`);
-    
+
     if (results.success) {
       console.log('✅ Tous les tests sont passés ! Le système IA est opérationnel.');
     } else {
@@ -156,8 +157,7 @@ export class AITestSuite {
       const stats = await this.modelManager.getModelsStats();
       console.log('📊 Statistiques des modèles:');
       console.log(`   Modèles disponibles: ${stats.totalModels}`);
-      console.log(`   Modèles téléchargés: ${stats.downloadedModels}`);
-      console.log(`   Espace utilisé: ${stats.usedSpace} MB`);
+      console.log(`   Modèles embarqués: ${stats.availableModels}`);
       console.log(`   Espace total: ${stats.totalSize} MB`);
       return stats;
     } catch (error) {

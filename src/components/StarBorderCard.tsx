@@ -51,7 +51,7 @@ const StarBorderCard: React.FC<Props> = ({
   return (
     <View style={[styles.wrap, style]} onLayout={onLayout}>
       {hasSize && (
-        <Svg style={{ ...StyleSheet.absoluteFill, pointerEvents: 'none' } as any} width={width} height={height}>
+        <Svg style={[StyleSheet.absoluteFill, { pointerEvents: 'none' } as any]} width={width} height={height}>
           <Defs>
             <SvgLinearGradient id="starGrad" x1="0" y1="0" x2="1" y2="0">
               <Stop offset="0%" stopColor={colors[0]} />

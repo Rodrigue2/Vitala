@@ -1,36 +1,15 @@
 import React from 'react';
-import { View, Text, StyleSheet, ScrollView, Platform } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Platform, Pressable } from 'react-native';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../navigation/types';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { PharmacyService, Ordonnance, OrdonnanceDetail } from '../services/PharmacyService';
+import { getPatientProfile, saveTraitement, updateOrdonnanceStatus } from '../services/database';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'DetailOrdonnance'>;
 
-const fakeOrdonnance = {
-  id: 123,
-  date: '15 Oct 2025',
-  medecin: {
-    nom: 'Dr. Assamoi',
-    specialite: 'Médecine générale',
-    cabinet: 'Cabinet du Parc',
-    adresse: '2Plateau, Rue des jardin',
-    tel: '+225 0708131414',
-  },
-  patient: {
-    nom: 'Mia Dally',
-    age: 3,
-    poids: '35 kg',
-  },
-  etat: 'reponse_recue',
-  medicaments: [
-    { id: 1, nom: 'Doliprane', dosage: '500 mg', posologie: '2 comp / jour', duree: '5 jours', instructions: 'Après repas', prix: 2500 },
-    { id: 2, nom: 'Amoxicilline', dosage: '1 g', posologie: '3 fois / jour', duree: '7 jours', instructions: 'Avant repas', prix: 1240 },
-    { id: 3, nom: 'Ibuprofène', dosage: '400 mg', posologie: '3 fois / jour', duree: '5 jours', instructions: 'Après repas', prix: 520 },
-    { id: 4, nom: 'Paracétamol', dosage: '1 g', posologie: '1 comp / 6h', duree: '3 jours', instructions: 'Si douleur', prix: 400 },
-  ],
-  notes: "Reposer. Boire beaucoup d'eau. Revoir si fièvre > 38.5°C",
-};
+
 
 const etatColor = {
   en_attente: '#FBBF24',
@@ -44,40 +23,143 @@ const etatLabel = {
   reponse_recue: 'Réponse reçue',
 } as const;
 
-const DetailOrdonnanceScreen = ({ route }: Props) => {
+const DetailOrdonnanceScreen = ({ route, navigation }: Props) => {
   const { id } = route.params;
-  const o = fakeOrdonnance;
+  const [ordonnance, setOrdonnance] = React.useState<Ordonnance | null>(null);
+  const [details, setDetails] = React.useState<OrdonnanceDetail[]>([]);
+  const [patient, setPatient] = React.useState<any>(null);
+  const [loading, setLoading] = React.useState(true);
+  const [isActivating, setIsActivating] = React.useState(false);
+
+  const handleActivateTraitement = async () => {
+    if (!ordonnance) return;
+    setIsActivating(true);
+    try {
+      for (const med of details) {
+        let frequence = 1;
+        let rappels = ['08:00'];
+
+        const posStr = (med.posologie || '').toLowerCase();
+        if (posStr.includes('matin') && posStr.includes('soir') && posStr.includes('midi')) {
+          frequence = 3;
+          rappels = ['08:00', '13:00', '20:00'];
+        } else if (posStr.includes('matin') && posStr.includes('soir')) {
+          frequence = 2;
+          rappels = ['08:00', '20:00'];
+        } else if (posStr.includes('2')) {
+          frequence = 2;
+          rappels = ['08:00', '20:00'];
+        } else if (posStr.includes('3')) {
+          frequence = 3;
+          rappels = ['08:00', '13:00', '20:00'];
+        } else if (posStr.includes('soir')) {
+          frequence = 1;
+          rappels = ['20:00'];
+        }
+
+        await saveTraitement({
+          nom_medicament: med.nom_medicament,
+          dosage: med.dosage,
+          frequence_journaliere: frequence,
+          rappels,
+          notes: `Durée: ${med.duree || 'Non spécifiée'}. ${med.instructions || ''}`
+        });
+      }
+
+      await updateOrdonnanceStatus(ordonnance.id, 'en_cours');
+
+      // Update local state temporarily before redirect
+      setOrdonnance({ ...ordonnance, statut: 'en_cours' } as Ordonnance);
+
+      navigation.navigate('Traitement' as any); // Navigate to treatment screen
+    } catch (error) {
+      console.error('Error activating treatment:', error);
+    } finally {
+      setIsActivating(false);
+    }
+  };
+
+
+  React.useEffect(() => {
+    const fetchOrdonnance = async () => {
+      setLoading(true);
+      try {
+        const ordId = typeof id === 'string' ? parseInt(id, 10) : id;
+        const o = await PharmacyService.getOrdonnanceById(ordId);
+        if (o) {
+          setOrdonnance(o);
+          const d = await PharmacyService.getOrdonnanceDetails(o.code_ordonnance);
+          setDetails(d);
+        }
+
+        const p = await getPatientProfile();
+        setPatient(p);
+      } catch (error) {
+        console.error('Error fetching data in DetailOrdonnance:', error);
+      }
+      setLoading(false);
+    };
+    fetchOrdonnance();
+  }, [id]);
+
+  if (loading) {
+    return (
+      <View style={[styles.screen, { justifyContent: 'center', alignItems: 'center' }]}>
+        <Text>Chargement de l'ordonnance...</Text>
+      </View>
+    );
+  }
+
+  if (!ordonnance) {
+    return (
+      <View style={[styles.screen, { justifyContent: 'center', alignItems: 'center' }]}>
+        <Text style={{ marginBottom: 20, fontSize: 16, color: '#64748B' }}>Ordonnance introuvable.</Text>
+        <Pressable
+          onPress={() => navigation.goBack()}
+          style={{ padding: 12, backgroundColor: '#0F172A', borderRadius: 10 }}
+        >
+          <Text style={{ color: '#FFF', fontWeight: 'bold' }}>Retour</Text>
+        </Pressable>
+      </View>
+    );
+  }
 
   return (
     <SafeAreaView style={styles.screen}>
-      <ScrollView contentContainerStyle={styles.container}>
+      <View style={styles.customHeader}>
+        <Pressable onPress={() => navigation.goBack()} style={styles.backButton}>
+          <Ionicons name="arrow-back" size={24} color="#1E293B" />
+        </Pressable>
+        <Text style={styles.headerTitle}>Détails Ordonnance</Text>
+        <View style={{ width: 44 }} />
+      </View>
+
+      <ScrollView contentContainerStyle={styles.container} showsVerticalScrollIndicator={false}>
         <View style={styles.paper}>
           <View style={styles.header}>
             <View style={styles.headerLeft}>
-              <Text style={styles.clinicName}>CABINET DU PARC</Text>
-              <Text style={styles.doctorName}>{o.medecin.nom}</Text>
-              <Text style={styles.doctorMeta}>{o.medecin.specialite}</Text>
-              <Text style={styles.doctorMetaSmall}>{o.medecin.adresse}</Text>
-              <Text style={styles.doctorMetaSmall}>{o.medecin.tel}</Text>
+              <Text style={styles.clinicName}>STRUCTURE MÉDICALE</Text>
+              <Text style={styles.doctorName}>Dr. {ordonnance.medecin}</Text>
+              <Text style={styles.doctorMeta}>Médecine spécialisée</Text>
             </View>
 
             <View style={styles.headerRight}>
-              <View style={[styles.statePill, { backgroundColor: etatColor[o.etat as keyof typeof etatColor] }]}>
-                <Text style={styles.stateText}>{etatLabel[o.etat as keyof typeof etatLabel]}</Text>
+              <View style={[styles.statePill, { backgroundColor: etatColor[ordonnance.statut as keyof typeof etatColor] || '#64748B' }]}>
+                <Text style={styles.stateText}>{etatLabel[ordonnance.statut as keyof typeof etatLabel] || ordonnance.statut}</Text>
               </View>
               <Text style={styles.paperTitle}>ORDONNANCE</Text>
-              <Text style={styles.metaDate}><Ionicons name="calendar-outline" size={14} color="#374151" /> {o.date}</Text>
+              <Text style={styles.metaDate}><Ionicons name="calendar-outline" size={14} color="#374151" /> {new Date(ordonnance.date_creation).toLocaleDateString()}</Text>
             </View>
           </View>
 
           <View style={styles.patientRow}>
             <View>
               <Text style={styles.patientLabel}>Patient</Text>
-              <Text style={styles.patientValue}>{o.patient.nom}</Text>
+              <Text style={styles.patientValue}>{(patient?.prenom || patient?.nom) ? `${patient.prenom || ''} ${patient.nom || ''}` : 'Non renseigné'}</Text>
             </View>
             <View style={styles.patientRight}>
-              <Text style={styles.patientLabel}>Âge / Poids</Text>
-              <Text style={styles.patientValue}>{o.patient.age} ans · {o.patient.poids}</Text>
+              <Text style={styles.patientLabel}>Âge / Sexe</Text>
+              <Text style={styles.patientValue}>{patient?.age || '--'} ans · {patient?.sexe || '--'}</Text>
             </View>
           </View>
 
@@ -93,53 +175,67 @@ const DetailOrdonnanceScreen = ({ route }: Props) => {
               <Text style={[styles.colName, styles.colNom]}>Médicament</Text>
               <Text style={[styles.colName, styles.colDos]}>Dosage</Text>
               <Text style={[styles.colName, styles.colPos]}>Posologie</Text>
-              <Text style={[styles.colName, styles.colPrix]}>Prix (XOF)</Text>
+              <Text style={[styles.colName, styles.colPrix]}>P.U (XOF)</Text>
             </View>
 
-            {o.medicaments.map((m) => (
+            {details.map((m) => (
               <View key={m.id} style={styles.tableRow}>
                 <View style={[styles.cell, styles.colNom]}>
-                  <Text style={styles.medName}>{m.nom}</Text>
+                  <Text style={styles.medName}>{m.nom_medicament}</Text>
                   {m.instructions ? <Text style={styles.medInstr}>{m.instructions}</Text> : null}
                 </View>
 
                 <View style={[styles.cell, styles.colDos]}>
-                  <Text style={styles.medBold}>{m.dosage}</Text>
-                  <Text style={styles.smallGrey}>{m.duree}</Text>
+                  <Text style={styles.medBold}>{m.dosage || '--'}</Text>
+                  <Text style={styles.smallGrey}>{m.duree || '--'}</Text>
                 </View>
 
                 <View style={[styles.cell, styles.colPos]}>
-                  <Text style={styles.medPos}>{m.posologie}</Text>
+                  <Text style={styles.medPos}>{m.posologie || 'Non spécifiée'}</Text>
                 </View>
 
                 <View style={[styles.cell, styles.colPrix]}>
-                  <Text style={styles.medBold}>{m.prix}</Text>
+                  <Text style={styles.medBold}>{m.prix ? `${m.prix} XOF` : '-'}</Text>
                 </View>
               </View>
             ))}
+            {details.length === 0 && (
+              <Text style={{ textAlign: 'center', marginVertical: 20, color: '#64748B' }}>Aucun médicament listé.</Text>
+            )}
           </View>
 
           <View style={styles.footer}>
             <View style={styles.notesBox}>
               <Text style={styles.notesTitle}>Observations</Text>
-              <Text style={styles.notesText}>{o.notes}</Text>
+              <Text style={styles.notesText}>{ordonnance.statut === 'en_cours' || ordonnance.statut === 'active' ? 'Suivre le traitement strictement selon la posologie indiquée.' : 'Traitement archivé.'}</Text>
             </View>
 
             <View style={styles.signBox}>
               <View style={styles.signature}>
                 <Text style={styles.signText}>Signature</Text>
                 <View style={styles.signLine} />
-                <Text style={styles.signDoctor}>{o.medecin.nom}</Text>
-              </View>
-
-              <View style={styles.stamp}>
-                <Text style={styles.stampText}>CABINET</Text>
+                <Text style={styles.signDoctor}>Dr. {ordonnance.medecin}</Text>
               </View>
             </View>
           </View>
         </View>
 
         <Text style={styles.legal}>Ce document est confidentiel. Conservation recommandée 6 mois.</Text>
+
+        {ordonnance.statut !== 'en_cours' && ordonnance.statut !== 'termine' && (
+          <Pressable
+            onPress={handleActivateTraitement}
+            style={({ pressed }) => [
+              styles.activateBtn,
+              pressed && { opacity: 0.8 },
+              isActivating && { opacity: 0.5 }
+            ]}
+            disabled={isActivating || details.length === 0}
+          >
+            <Ionicons name="play-circle" size={24} color="#FFF" />
+            <Text style={styles.activateBtnText}>{isActivating ? 'Activation en cours...' : 'Activer le traitement'}</Text>
+          </Pressable>
+        )}
       </ScrollView>
     </SafeAreaView>
   );
@@ -150,6 +246,30 @@ export default DetailOrdonnanceScreen;
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#EFEFF1' },
   container: { padding: 16, alignItems: 'center', paddingBottom: 60 },
+
+  customHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 20,
+    backgroundColor: '#EFEFF1',
+    paddingBottom: 10,
+  },
+  backButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  headerTitle: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
 
   paper: {
     width: '100%',
@@ -251,5 +371,28 @@ const styles = StyleSheet.create({
     marginTop: 20,
     fontStyle: 'italic',
     textAlign: 'center',
+    marginBottom: 20,
+  },
+  activateBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#039790',
+    paddingVertical: 16,
+    borderRadius: 12,
+    marginTop: 10,
+    marginHorizontal: 16,
+    shadowColor: '#039790',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.25,
+    shadowRadius: 8,
+    elevation: 5,
+  },
+  activateBtnText: {
+    color: '#FFF',
+    fontSize: 16,
+    fontWeight: '700',
+    marginLeft: 8,
   },
 });
+
