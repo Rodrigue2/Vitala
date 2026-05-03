@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useCallback } from 'react';
-import { View, Text, StyleSheet, Pressable, ScrollView, Image, ImageSourcePropType, Dimensions } from 'react-native';
+import { View, Text, StyleSheet, Pressable, ScrollView, Image, ImageSourcePropType, Dimensions, Platform, Modal, TouchableOpacity } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -8,7 +8,9 @@ import { useFocusEffect } from '@react-navigation/native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { BackgroundOrbs } from '../components/BackgroundOrbs';
 import { Alert } from 'react-native';
-import { getActiveDossierCode, saveRendezVous, getRendezVousByDossier, RendezVous, saveNotification } from '../services/database';
+import { getActiveDossierCode, saveRendezVous, getRendezVousByDossier, RendezVous, saveNotification, deleteRendezVous } from '../services/database';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { HealthTestReminder } from '../components/HealthTestReminder';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'ConsultationCategorie'>;
 
@@ -41,7 +43,26 @@ const titleMap: Record<Props['route']['params']['category'], string> = {
 };
 
 const ConsultationCategorieScreen = ({ route, navigation }: Props) => {
-  const { category } = route.params;
+  const { category, motif } = route.params;
+  const [isChoiceModalVisible, setIsChoiceModalVisible] = useState(false);
+  const [showReminder, setShowReminder] = useState(false);
+
+  useFocusEffect(
+    useCallback(() => {
+      const checkReminder = async () => {
+        if (category === 'pediatrie') {
+          const score = await AsyncStorage.getItem('health_score');
+          if (!score || score === '0') {
+            setShowReminder(true);
+          } else {
+            setShowReminder(false);
+          }
+        }
+      };
+      checkReminder();
+    }, [category])
+  );
+
 
   const metaByCategory: Record<Props['route']['params']['category'], { name: string; specialty: string; rate: string; image?: ImageSourcePropType }> = {
     generaliste: { name: 'Dr. Amadou Koné', specialty: 'Généraliste', rate: '15 000 F/h', image: require('../../assets/docteur-africain.png') },
@@ -81,9 +102,32 @@ const ConsultationCategorieScreen = ({ route, navigation }: Props) => {
       if (!codeDossier) return;
 
       const allRdv = await getRendezVousByDossier(codeDossier);
-      // Filtrer par service (ignore la casse et compare avec la catégorie)
-      const filtered = allRdv.filter(r => r.service === category);
-      setHistory(filtered.reverse()); // Plus récent en premier
+      const filtered = [];
+      const todayStr = new Date().toISOString().split('T')[0];
+      for (const d of allRdv) {
+        if (d.service !== category) continue;
+        const timeStr = d.date_heure.includes('T') ? d.date_heure.split('T')[1]?.substring(0, 5) : d.date_heure.split(' ')[1]?.substring(0, 5);
+        const dateStr = d.date_heure.includes('T') ? d.date_heure.split('T')[0] : d.date_heure.split(' ')[0];
+
+        if (dateStr === todayStr && timeStr < "08:00") {
+          await deleteRendezVous(d.id);
+          continue;
+        }
+        filtered.push(d);
+      }
+      const now = new Date().getTime();
+      const sorted = filtered.sort((a, b) => {
+        const tA = new Date(a.date_heure.replace(' ', 'T')).getTime();
+        const tB = new Date(b.date_heure.replace(' ', 'T')).getTime();
+        const isAFuture = tA >= now - 60 * 60 * 1000; // Consider future up to 1h past
+        const isBFuture = tB >= now - 60 * 60 * 1000;
+        
+        if (isAFuture && !isBFuture) return -1;
+        if (!isAFuture && isBFuture) return 1;
+        if (isAFuture && isBFuture) return tA - tB; // closest future first
+        return tB - tA; // most recent past first
+      });
+      setHistory(sorted);
     } catch (e) {
       console.error('Erreur chargement historique:', e);
     } finally {
@@ -97,53 +141,28 @@ const ConsultationCategorieScreen = ({ route, navigation }: Props) => {
     }, [loadHistory])
   );
 
-  const handleRequestCall = async () => {
-    Alert.alert(
-      "Confirmer la demande",
-      "Souhaitez-vous lancer une demande d'appel immédiat ? Un médecin vous répondra dès que possible.",
-      [
-        { text: "Annuler", style: "cancel" },
-        {
-          text: "Confirmer",
-          onPress: async () => {
-            try {
-              const codeDossier = await getActiveDossierCode();
-              if (!codeDossier) {
-                Alert.alert('Erreur', 'Aucun dossier patient trouvé.');
-                return;
-              }
+  const handleImmediateCall = () => {
+    setIsChoiceModalVisible(false);
+    const now = new Date();
+    navigation.navigate('ConsultationSearch', {
+      category,
+      dateKey: now.toISOString().split('T')[0],
+      hour: 'Maintenant',
+      motif,
+      withRadar: true
+    } as any);
+  };
 
-              await saveRendezVous({
-                code_dossier: codeDossier,
-                date_heure: new Date().toISOString().replace('T', ' ').split('.')[0],
-                motif: `Demande d'appel immédiat : ${titleMap[category]}`,
-                service: category,
-                type_consultation: 'appel_direct',
-                modalite: 'video',
-                statut: 'en_attente'
-              });
-
-              // Notification automatique
-              await saveNotification({
-                titre: "Demande d'appel envoyée",
-                description: `Votre demande d'appel immédiat en ${titleMap[category]} a été transmise.`,
-                type: 'info'
-              });
-
-              const now = new Date();
-              navigation.navigate('ConsultationSearch', {
-                category,
-                dateKey: now.toISOString().split('T')[0],
-                hour: 'Maintenant'
-              });
-            } catch (e) {
-              console.error(e);
-              Alert.alert('Erreur', 'Impossible d\'enregistrer votre demande.');
-            }
-          }
-        }
-      ]
-    );
+  const handleScheduledCall = () => {
+    setIsChoiceModalVisible(false);
+    const now = new Date();
+    navigation.navigate('ConsultationSearch', {
+      category,
+      dateKey: now.toISOString().split('T')[0],
+      hour: '', // Case for scheduled search
+      motif,
+      withRadar: true
+    } as any);
   };
 
   return (
@@ -169,18 +188,13 @@ const ConsultationCategorieScreen = ({ route, navigation }: Props) => {
                 <Ionicons name="medical" size={40} color="#FFF" />
               </LinearGradient>
             </View>
-            <Text style={styles.serviceName}>Consultation {titleMap[category]}</Text>
-            <Text style={styles.serviceDesc}>
-              Accédez à une expertise médicale qualifiée en {titleMap[category].toLowerCase()}.
-              Nos praticiens sont disponibles pour vous accompagner dans vos soins.
-            </Text>
           </View>
 
           <View style={styles.actionsContainer}>
             <Text style={styles.sectionTitle}>Que souhaitez-vous faire ?</Text>
 
             <Pressable
-              onPress={handleRequestCall}
+              onPress={() => setIsChoiceModalVisible(true)}
               style={({ pressed }) => [
                 styles.actionCard,
                 pressed && { transform: [{ scale: 0.98 }] }
@@ -190,8 +204,8 @@ const ConsultationCategorieScreen = ({ route, navigation }: Props) => {
                 <Ionicons name="videocam" size={24} color="#039790" />
               </View>
               <View style={{ flex: 1, marginLeft: 16 }}>
-                <Text style={styles.actionCardTitle}>Demander un appel</Text>
-                <Text style={styles.actionCardSub}>Mise en relation avec le premier médecin disponible</Text>
+                <Text style={styles.actionCardTitle}>Consultation en ligne</Text>
+                <Text style={styles.actionCardSub}>mise en relation avec un médecin pour téléconsultation</Text>
               </View>
               <Ionicons name="chevron-forward" size={20} color="#94A3B8" />
             </Pressable>
@@ -199,9 +213,11 @@ const ConsultationCategorieScreen = ({ route, navigation }: Props) => {
             <Pressable
               onPress={() => {
                 navigation.navigate('ConsultationBooking', {
-                  doctor: { name: `Service ${titleMap[category]}`, specialty: titleMap[category] },
-                  category
+                  doctor: { nom: `Service`, prenom: titleMap[category], specialite: titleMap[category] },
+                  category,
+                  motif
                 });
+
               }}
               style={({ pressed }) => [
                 styles.actionCard,
@@ -212,8 +228,34 @@ const ConsultationCategorieScreen = ({ route, navigation }: Props) => {
                 <Ionicons name="calendar" size={24} color="#3B82F6" />
               </View>
               <View style={{ flex: 1, marginLeft: 16 }}>
-                <Text style={styles.actionCardTitle}>Programmer un RDV</Text>
-                <Text style={styles.actionCardSub}>Choisir une date et une heure précises</Text>
+                <Text style={styles.actionCardTitle}>RDV en clinique</Text>
+                <Text style={styles.actionCardSub}>consultations en présentiel ou en ligne</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={20} color="#94A3B8" />
+            </Pressable>
+
+            <Pressable
+              onPress={() => {
+                const now = new Date();
+                navigation.navigate('ConsultationSearch', {
+                  category,
+                  dateKey: now.toISOString().split('T')[0],
+                  hour: '',
+                  motif,
+                  withRadar: false
+                } as any);
+              }}
+              style={({ pressed }) => [
+                styles.actionCard,
+                pressed && { transform: [{ scale: 0.98 }] }
+              ]}
+            >
+              <View style={[styles.actionIconBox, { backgroundColor: '#F5F3FF' }]}>
+                <Ionicons name="people" size={24} color="#8B5CF6" />
+              </View>
+              <View style={{ flex: 1, marginLeft: 16 }}>
+                <Text style={styles.actionCardTitle}>Rechercher un médecin</Text>
+                <Text style={styles.actionCardSub}>choisir son medecin</Text>
               </View>
               <Ionicons name="chevron-forward" size={20} color="#94A3B8" />
             </Pressable>
@@ -222,30 +264,63 @@ const ConsultationCategorieScreen = ({ route, navigation }: Props) => {
           <View style={styles.historySection}>
             <View style={styles.historyHeader}>
               <Ionicons name="time" size={20} color="#039790" />
-              <Text style={styles.historyTitle}>Historique des consultations</Text>
+              <Text style={styles.historyTitle}>Historique des rendez vous</Text>
             </View>
             <View style={styles.historyList}>
               {history.length > 0 ? (
-                history.map((item, index) => (
-                  <View key={item.id?.toString() || index.toString()} style={styles.historyItem}>
-                    <View style={styles.historyBullet} />
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.historyDate}>
-                        {new Date(item.date_heure).toLocaleDateString('fr-FR', {
-                          day: 'numeric',
-                          month: 'long',
-                          year: 'numeric'
-                        })}
-                      </Text>
-                      <Text style={styles.historyDesc}>{item.motif}</Text>
-                      {item.type_consultation === 'rdv_programme' && (
-                        <View style={styles.typeBadge}>
-                          <Text style={styles.typeBadgeText}>RDV Programmé</Text>
+                history.map((item: any, index) => {
+                  const dateObj = new Date(item.date_heure.replace(' ', 'T'));
+                  const formattedTime = `${dateObj.getHours().toString().padStart(2, '0')}:${dateObj.getMinutes().toString().padStart(2, '0')}`;
+                  const formattedDate = `${dateObj.getDate().toString().padStart(2, '0')}/${(dateObj.getMonth() + 1).toString().padStart(2, '0')}/${dateObj.getFullYear()}`;
+                  
+                  const isTeleconsultation = item.type_consultation === 'rdv_programme' && item.modalite === 'video';
+                  
+                  return (
+                    <Pressable 
+                      key={item.id?.toString() || index.toString()} 
+                      style={[styles.listItem, { flexDirection: 'column', alignItems: 'stretch' }]} 
+                      onPress={() => navigation.navigate('DetailRendezVous' as any, { 
+                        id: item.id, date: item.date_heure, note: item.motif, clinique: item.nom_clinique || 'En ligne / Autre', 
+                        type_consultation: item.type_consultation, modalite: item.modalite,
+                        statut: item.statut
+                      })}
+                    >
+                      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                        <Ionicons name="time-outline" size={24} color="#039790" style={{ marginRight: 12 }} />
+                        <View style={{ flex: 1 }}>
+                          {isTeleconsultation && item.nom_agent ? (
+                            <Text style={styles.itemTitle}>Téléconsultation avec Dr {item.nom_agent} à {formattedTime}</Text>
+                          ) : (
+                            <Text style={styles.itemTitle}>{item.date_heure}</Text>
+                          )}
+                          <Text style={styles.itemSub}>{formattedDate} • {item.motif || (item.nom_clinique || 'Service ' + category)}</Text>
                         </View>
+                        {!isTeleconsultation && <Ionicons name="chevron-forward" size={20} color="#9CA3AF" />}
+                      </View>
+                      
+                      {isTeleconsultation && (
+                        <Pressable 
+                          style={[
+                            styles.commencerBtn, 
+                            { marginTop: 12, marginLeft: 0, justifyContent: 'center' },
+                            item.statut === 'annule' && { backgroundColor: '#9CA3AF' }
+                          ]}
+                          onPress={() => navigation.navigate('DetailRendezVous' as any, { 
+                            id: item.id, date: item.date_heure, note: item.motif, clinique: item.nom_clinique || 'En ligne / Autre', 
+                            type_consultation: item.type_consultation, modalite: item.modalite,
+                            nom_agent: item.nom_agent, prenom_agent: item.prenom_agent,
+                            statut: item.statut
+                          })}
+                        >
+                          <Text style={styles.commencerText}>
+                            {item.statut === 'annule' ? 'Annulé' : 'Voir détails et commencer'}
+                          </Text>
+                          {item.statut !== 'annule' && <Ionicons name="play" size={14} color="#FFF" style={{ marginLeft: 6 }} />}
+                        </Pressable>
                       )}
-                    </View>
-                  </View>
-                ))
+                    </Pressable>
+                  );
+                })
               ) : (
                 <View style={styles.emptyHistory}>
                   <Ionicons name="calendar-outline" size={40} color="#CBD5E1" />
@@ -257,6 +332,73 @@ const ConsultationCategorieScreen = ({ route, navigation }: Props) => {
 
         </ScrollView>
       </SafeAreaView>
+
+      {/* Choice Modal: Immediate vs Scheduled */}
+      <Modal
+        visible={isChoiceModalVisible}
+        animationType="fade"
+        transparent={true}
+        onRequestClose={() => setIsChoiceModalVisible(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <Pressable style={styles.modalBackdrop} onPress={() => setIsChoiceModalVisible(false)} />
+          <View style={styles.choiceModalContent}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Téléconsultation</Text>
+              <Pressable onPress={() => setIsChoiceModalVisible(false)} style={styles.closeBtn}>
+                <Ionicons name="close" size={24} color="#64748B" />
+              </Pressable>
+            </View>
+            
+            <View style={styles.choiceOptions}>
+              <Pressable 
+                onPress={handleImmediateCall}
+                style={({ pressed }) => [
+                  styles.choiceItem,
+                  { backgroundColor: '#F0FDFA', borderColor: '#CCFBF1' },
+                  pressed && { opacity: 0.8, transform: [{ scale: 0.98 }] }
+                ]}
+              >
+                <View style={[styles.choiceIcon, { backgroundColor: '#039790' }]}>
+                  <Ionicons name="flash-sharp" size={24} color="#FFFFFF" />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.choiceTitle, { color: '#039790' }]}>Téléconsultation immédiate</Text>
+                  <Text style={styles.choiceSub}>Un médecin disponible tout de suite</Text>
+                </View>
+                <Ionicons name="chevron-forward" size={20} color="#039790" opacity={0.5} />
+              </Pressable>
+
+              <Pressable 
+                onPress={handleScheduledCall}
+                style={({ pressed }) => [
+                  styles.choiceItem,
+                  { backgroundColor: '#EFF6FF', borderColor: '#DBEAFE' },
+                  pressed && { opacity: 0.8, transform: [{ scale: 0.98 }] }
+                ]}
+              >
+                <View style={[styles.choiceIcon, { backgroundColor: '#3B82F6' }]}>
+                  <Ionicons name="calendar-sharp" size={24} color="#FFFFFF" />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.choiceTitle, { color: '#3B82F6' }]}>Programmer</Text>
+                  <Text style={styles.choiceSub}>Choisir un créneau pour plus tard (recherche multi-médecins)</Text>
+                </View>
+                <Ionicons name="chevron-forward" size={20} color="#3B82F6" opacity={0.5} />
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      <HealthTestReminder 
+        visible={showReminder}
+        onClose={() => setShowReminder(false)}
+        onConfirm={() => {
+          setShowReminder(false);
+          navigation.navigate('Home', { triggerHealthTest: true } as any);
+        }}
+      />
     </View>
   );
 };
@@ -518,23 +660,45 @@ const styles = StyleSheet.create({
   historyList: {
     gap: 16,
   },
-  historyItem: {
+  listItem: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
-    backgroundColor: '#F8FAFC',
-    padding: 16,
-    borderRadius: 20,
+    alignItems: 'center',
+    backgroundColor: '#FFF',
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 10,
+    ...Platform.select({
+      ios: {
+        shadowColor: '#000',
+        shadowOpacity: 0.03,
+        shadowRadius: 3,
+        shadowOffset: { width: 0, height: 1 },
+      },
+      android: {
+        elevation: 1,
+      },
+      web: {
+        boxShadow: '0 1px 3px rgba(0, 0, 0, 0.03)',
+      }
+    }),
     borderWidth: 1,
-    borderColor: '#F1F5F9',
+    borderColor: '#E5E7EB'
   },
-  historyBullet: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
+  itemTitle: { fontSize: 15, fontWeight: '700', color: '#111', marginBottom: 4 },
+  itemSub: { fontSize: 13, color: '#6B7280' },
+  commencerBtn: {
     backgroundColor: '#039790',
-    marginTop: 6,
-    marginRight: 14,
-    opacity: 0.6,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 8,
+    marginLeft: 8
+  },
+  commencerText: {
+    color: '#FFF',
+    fontSize: 13,
+    fontWeight: '700'
   },
   historyDate: {
     fontSize: 14,
@@ -578,5 +742,72 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: '700',
     textTransform: 'uppercase',
+  },
+  modalBackdrop: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(15, 23, 42, 0.4)',
+  },
+  choiceModalContent: {
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 32,
+    borderTopRightRadius: 32,
+    paddingHorizontal: 24,
+    paddingTop: 24,
+    paddingBottom: 40,
+    width: '100%',
+  },
+  choiceOptions: {
+    gap: 16,
+    marginTop: 8,
+  },
+  choiceItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 20,
+    borderRadius: 24,
+    borderWidth: 1.5,
+  },
+  choiceIcon: {
+    width: 48,
+    height: 48,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 16,
+  },
+  choiceTitle: {
+    fontSize: 18,
+    fontWeight: '800',
+    marginBottom: 2,
+  },
+  choiceSub: {
+    fontSize: 13,
+    color: '#64748B',
+    fontWeight: '500',
+  },
+  modalOverlay: {
+    flex: 1,
+    justifyContent: 'flex-end',
+    backgroundColor: 'rgba(0,0,0,0.5)',
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 20,
+    paddingHorizontal: 4,
+  },
+  modalTitle: {
+    fontSize: 20,
+    fontWeight: '800',
+    color: '#1E293B',
+  },
+  closeBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#F1F5F9',
+    justifyContent: 'center',
+    alignItems: 'center',
   },
 });

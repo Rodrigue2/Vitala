@@ -1,0 +1,147 @@
+--- a/src/screens/Home1Screen.tsx
+-const Home1Screen = ({ navigation }: Props) => {
+-    const MENU_ITEMS = [
+-        { id: 'consultation', label: 'Consultation', sub: 'M├®decin en ligne & RDV', icon: 'chatbubbles', color: '#0F766E', route: 'Consultation' },
+-        { id: 'ordonnance', label: 'Ordonnance et Traitement', sub: 'Suivi medical', icon: 'document-text', color: '#3B82F6', route: 'Ordonnance' },
+-        { id: 'grossesse', label: 'Grossesse et Cycle', sub: 'Suivi de grossesse & cycle', icon: 'woman', color: '#EC4899', route: 'Grossesse' },
+-        { id: 'antecedent', label: 'Ant├®c├®dent', sub: 'Suivi des ant├®c├®dents', icon: 'clipboard', color: '#F59E0B', route: 'Antecedent' },
+-        }, [])
+-        // 2. D├®terminer la premi├¿re question ou le rappel hebdomadaire
+-        if (!data || !data.nom) {
+-            addMessage("Bienvenue sur Vitalia. Je suis Dr. Esdras. Quel est votre nom ?", true);
+-        } else if (!data.prenom) {
+-            addMessage(`Enchant├® ${data.nom}. Quel est votre pr├®nom ?`, true);
+-        } else if (!data.groupeSanguin || data.groupeSanguin === 'Non renseign├®') {
+-            addMessage(`Bonjour ${data.prenom}, ravi de vous revoir ! Une petite pr├®cision pour votre dossier : quel est votre groupe sanguin ?`, true);
+-        } else if (!data.poids || data.poids === 0) {
+-            addMessage(`Bonjour ${data.prenom}. Pourriez-vous me dire votre poids actuel en kg ?`, true);
+-        } else if (!data.glycemie) {
+-            addMessage(`Bienvenue ${data.prenom}. Pour votre suivi, quelle est votre derni├¿re mesure de glyc├®mie ?`, true);
+-        } else if (!data.contact_ice_nom) {
+-            addMessage(`Bonjour ${data.prenom}. Je m'assure de votre s├®curit├® : pourriez-vous me donner le nom d'un proche ├á contacter en cas d'urgence ?`, true);
+-        } else {
+-            // V├®rification du d├®lai hebdomadaire pour le score de sant├®
+-                addMessage(`Bonjour ${data.prenom} ! Cela fait une semaine que nous n'avons pas mis ├á jour votre score de sant├®. Souhaitez-vous refaire un point rapide aujourd'hui ?`, true);
+-        // Determine if we should handle info collection or redirect to chat
+-        const needsMoreInfo = !userInfo.nom || !userInfo.prenom || !userInfo.groupeSanguin || userInfo.groupeSanguin === 'Non renseign├®' || !userInfo.poids || !userInfo.glycemie || !userInfo.contact_ice_nom || !userInfo.contact_ice_tel;
+-
+-        if (needsMoreInfo) {
+-            handleOnboardingStep(val);
+-        } else {
+-            // Normal chat redirect
+-            navigation.navigate('Conversation');
+-        }
+-                                    onPress={() => navigation.navigate('Plan')}
+-                                    style={[styles.quickAction, { backgroundColor: '#F0FDFA' }]}
+-                                    <Ionicons name="ribbon" size={18} color="#039790" />
+-                                    <Text style={[styles.quickActionText, { color: '#03665E' }]}>Activation</Text>
+-                                <TouchableOpacity activeOpacity={0.9} onPress={() => setIsBloodGroupModalVisible(true)}>
+-                                    <StatCard
+-                                        label="Groupe"
+-                                        value={userInfo.groupeSanguin && userInfo.groupeSanguin !== 'Non renseign├®' ? userInfo.groupeSanguin : '--'}
+-                                        icon="water"
+-                                        color="#EF4444"
+-                                        bgColor="#FFFFFF"
+-                                    />
+-                                </TouchableOpacity>
+-                                <TouchableOpacity activeOpacity={0.9} onPress={handleOpenBmiModal}>
+-                                    <StatCard
+-                                        label="IMC"
+-                                        value={imc > 0 ? imc.toFixed(1) : '--'}
+-                                        icon="fitness"
+-                                        color={getImcColor()}
+-                                        hasProgress
+-                                        progressValue={imc}
+-                                        progressMax={40}
+-                                        contextText={getImcLabel()}
+-                                        bgColor="#FFFFFF"
+-                                    />
+-                                </TouchableOpacity>
+-                                <TouchableOpacity activeOpacity={0.9} onPress={() => setIsHealthScoreVisible(true)}>
+-                                        color="#8B5CF6"
+-                                        <Text style={styles.aiSubtitle}>Intelligence Artificielle Sant├®</Text>
+-                                                            onPress={() => navigation.navigate('Consultation')}
+-                        {/* Bouclier Sant├® Standalone Card */}
+-                                style={[styles.gridItem, { width: '100%', height: 110, marginBottom: 5, shadowColor: PROTECTION_ITEM.color }]}
+-                                onPress={() => navigation.navigate(PROTECTION_ITEM.route as any)}
+-                                    colors={Platform.OS === 'ios' ? ['#059669', '#064E3B'] : ['#0F766E', '#064E3B']}
+-                                    name={PROTECTION_ITEM.icon as any}
+-                                        <Ionicons name={PROTECTION_ITEM.icon as any} size={28} color="#FFFFFF" />
+-                                        <Text style={[styles.gridTitleText, { fontSize: Platform.OS === 'ios' ? 22 : 20, marginBottom: 4, color: '#FFFFFF', letterSpacing: -0.5, fontWeight: '800' }]}>{PROTECTION_ITEM.label}</Text>
+-                                        <Text style={[styles.gridSubtitleText, { fontSize: 13, color: 'rgba(255,255,255,0.8)', fontWeight: '700' }]}>{PROTECTION_ITEM.sub}</Text>
+-                                    <View style={{
+-                                        shadowColor: '#EAB308',
+-                                        shadowOffset: { width: 0, height: 4 },
+-                                        shadowOpacity: 0.8,
+-                                        shadowRadius: 8,
+-                                        elevation: 8,
+-                                        borderRadius: 22,
+-                                        padding: 2,
+-                                        backgroundColor: 'rgba(234, 179, 8, 0.3)'
+-                                    }}>
+-                                            style={{
+-                                                width: 44,
+-                                                height: 44,
+-                                                borderRadius: 22,
+-                                                justifyContent: 'center',
+-                                                alignItems: 'center',
+-                                                borderWidth: 1.5,
+-                                                borderColor: '#FEF08A',
+-                                            }}
+-                                            <Ionicons
+-                                                name="chevron-forward"
+-                                                size={24}
+-                                                color="#FFFFFF"
+-                                                style={{
+-                                                    marginLeft: 2,
+-                                                    textShadowColor: 'rgba(0,0,0,0.4)',
+-                                                    textShadowOffset: { width: 0, height: 1.5 },
+-                                                    textShadowRadius: 3
+-                                                }}
+-                                            />
+-                        {/* Dossier M├®dical Grid */}
+-                                <View style={[styles.sectionTitleAccent, Platform.OS === 'ios' && { backgroundColor: '#0EA5E9', width: 4, height: 18 }]} />
+-                                <Text style={[styles.sectionTitle, Platform.OS === 'ios' && { color: '#1E293B', fontSize: 14, fontWeight: '900' }]}>
+-                                    {Platform.OS === 'ios' ? 'DOSSIER M├ëDICAL' : 'Dossier m├®dical'}
+-                                </Text>
+-                                {MENU_ITEMS.map((item, index) => (
+-                                            Platform.OS === 'ios' ? {
+-                                                width: (width - 52) / 2
+-                                            } : { shadowColor: item.color }
+-                                            colors={['#FFFFFF', Platform.OS === 'ios' ? '#FFFFFF' : `${item.color}06`]}
+-                                            size={Platform.OS === 'ios' ? 95 : 85}
+-                                                Platform.OS === 'ios' && {
+-                                        <View style={[styles.gridContent, Platform.OS === 'ios' && { padding: 18 }]}>
+-                                                { backgroundColor: item.color + (Platform.OS === 'ios' ? '18' : '15') },
+-                                                Platform.OS === 'ios' && {
+-                                                    width: 40, height: 40, borderRadius: 12,
+-                                                    borderWidth: 1, borderColor: item.color + '40'
+-                                                }
+-                                                <Ionicons name={item.icon as any} size={Platform.OS === 'ios' ? 20 : 22} color={item.color} />
+-                                                <Text style={[
+-                                                    styles.gridTitleText,
+-                                                    Platform.OS === 'ios' && { fontSize: 16, fontWeight: '900', color: '#0F172A', marginBottom: 2 }
+-                                                ]} numberOfLines={2}>{item.label}</Text>
+-                                                <Text style={[
+-                                                    styles.gridSubtitleText,
+-                                                    Platform.OS === 'ios' && { fontSize: 11, color: '#64748B', fontWeight: '700' }
+-                                                ]} numberOfLines={1}>{item.sub}</Text>
+-                                            size={Platform.OS === 'ios' ? 14 : 16}
+-                                            style={[styles.gridChevronRight, Platform.OS === 'ios' && { top: 18, right: 18 }]}
+-                    <TouchableOpacity style={styles.navItem} onPress={() => navigation.navigate('Pharmacie')}>
+-                onClose={() => setIsHealthScoreVisible(false)}
+-                onComplete={async (score) => {
+-                onNavigate={(route: any) => {
+-                    navigation.navigate(route);
+-    // IMC Styles
+-    imcCard: { backgroundColor: '#FFFFFF', borderRadius: 24, padding: 20, marginTop: 20, marginBottom: 10, borderWidth: 1, borderColor: '#F1F5F9', shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.04, shadowRadius: 10, elevation: 3 },
+-    imcHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 16 },
+-    imcLabel: { color: '#64748B', fontSize: 12, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 4 },
+-    imcValue: { fontSize: 32, fontWeight: '800' },
+-    imcBadge: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 12 },
+-    imcBadgeText: { fontSize: 12, fontWeight: '700' },
+-    gaugeContainer: { flexDirection: 'row', height: 8, borderRadius: 4, overflow: 'hidden', width: '100%' },
+-    gaugeCursor: { position: 'absolute', top: -4, bottom: -4, width: 4, borderRadius: 2, backgroundColor: '#1E293B', borderWidth: 1, borderColor: '#fff' },
+-    gaugeLabels: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 4 },
+-    gaugeText: { fontSize: 10, color: '#9CA3AF' },
+-    imcFeedback: { fontSize: 13, color: '#64748B', marginTop: 8, lineHeight: 20, fontStyle: 'italic' },

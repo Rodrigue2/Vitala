@@ -8,6 +8,7 @@ import {
     Switch,
     Platform,
     Pressable,
+    Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -40,6 +41,10 @@ export default function SettingsScreen({ navigation }: Props) {
         } catch (error) {
             console.error('Error loading security status:', error);
         }
+    };
+
+    const handleInsuranceCard = () => {
+        navigation.navigate('DocumentGallery', { documentType: 'insurance_card' });
     };
 
     const SettingItem = ({ icon, label, sublabel, color, onPress, rightElement }: any) => (
@@ -101,6 +106,14 @@ export default function SettingsScreen({ navigation }: Props) {
                             />
                             <View style={styles.divider} />
                             <SettingItem
+                                icon="card-outline"
+                                label="Carte d'assurance"
+                                sublabel="Recto / Verso"
+                                color="#D946EF"
+                                onPress={handleInsuranceCard}
+                            />
+                            <View style={styles.divider} />
+                            <SettingItem
                                 icon="shield-checkmark-outline"
                                 label="Données & Confidentialité"
                                 color="#10B981"
@@ -116,7 +129,7 @@ export default function SettingsScreen({ navigation }: Props) {
                                 icon="help-circle-outline"
                                 label="Centre d'aide"
                                 color="#64748B"
-                                onPress={() => { }}
+                                onPress={() => navigation.navigate('FAQ')}
                             />
                             <View style={styles.divider} />
                             <SettingItem

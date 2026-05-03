@@ -1,6 +1,6 @@
 // src/screens/HomeScreen.tsx
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   View,
   Text,
@@ -18,6 +18,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { useFocusEffect } from '@react-navigation/native';
 import { RootStackParamList } from '../navigation/types';
 import { LinearGradient } from 'expo-linear-gradient';
 import { BackgroundOrbs } from '../components/BackgroundOrbs';
@@ -112,8 +113,8 @@ const HomeScreen = ({ navigation }: Props) => {
   const tailleM = tailleCm ? tailleCm / 100 : null;
   const imc = (poidsKg && tailleM) ? poidsKg / (tailleM * tailleM) : 0;
 
+
   useEffect(() => {
-    checkExistingProfile();
     startBreathingAnimation();
   }, []); // Seulement au montage du composant
 
@@ -134,7 +135,43 @@ const HomeScreen = ({ navigation }: Props) => {
     return questions.findIndex(q => q.key === 'complete');
   };
 
-  const checkExistingProfile = async () => {
+  function getCurrentMessage(): string {
+    if (currentQuestionIndex >= questions.length) {
+      const lastQuestion = questions[questions.length - 1];
+      if (typeof lastQuestion.message === 'function') {
+        return lastQuestion.message(userInfo);
+      }
+      return lastQuestion.message as string;
+    }
+
+    const question = questions[currentQuestionIndex];
+
+    if (typeof question.message === 'function') {
+      return question.message(userInfo);
+    }
+    return question.message as string;
+  }
+
+  function typeMessage(message: string, index: number) {
+    if (index < message.length) {
+      setDisplayedText(message.substring(0, index + 1));
+      setTimeout(() => {
+        typeMessage(message, index + 1);
+      }, 50);
+    } else {
+      setIsTyping(false);
+    }
+  }
+
+  const startOnboardingFlow = useCallback(() => {
+    if (isTyping) return; // Éviter les doublons si déjà en train de taper
+    setIsTyping(true);
+    const message = getCurrentMessage();
+    typeMessage(message, 0);
+  }, [isTyping, currentQuestionIndex, userInfo]);
+
+
+  const checkExistingProfile = useCallback(async () => {
     try {
       let savedProfile = await AsyncStorage.getItem('user_profile_local');
       let data: any = null;
@@ -200,7 +237,14 @@ const HomeScreen = ({ navigation }: Props) => {
       console.error('Error checking profile:', e);
       startOnboardingFlow();
     }
-  };
+  }, [userInfo, startOnboardingFlow]);
+
+  useFocusEffect(
+    useCallback(() => {
+      checkExistingProfile();
+      return () => {};
+    }, [checkExistingProfile])
+  );
 
   useEffect(() => {
     const keyboardDidShowListener = Keyboard.addListener(
@@ -298,22 +342,7 @@ const HomeScreen = ({ navigation }: Props) => {
   };
 
   // Messages d'onboarding basés sur l'index de question
-  const getCurrentMessage = (): string => {
-    if (currentQuestionIndex >= questions.length) {
-      const lastQuestion = questions[questions.length - 1];
-      if (typeof lastQuestion.message === 'function') {
-        return lastQuestion.message(userInfo);
-      }
-      return lastQuestion.message as string;
-    }
 
-    const question = questions[currentQuestionIndex];
-
-    if (typeof question.message === 'function') {
-      return question.message(userInfo);
-    }
-    return question.message as string;
-  };
 
   // Nouvelle fonction IA intelligente
   const handleAIConversation = async (userMessage: string) => {
@@ -356,7 +385,7 @@ const HomeScreen = ({ navigation }: Props) => {
         setTimeout(() => {
           setDisplayedText(prev => prev + '\n\n🚨 Je recommande une consultation immédiate.');
           setTimeout(() => {
-            navigation.navigate('Consultation');
+            navigation.navigate('Consultation' as any);
           }, 2000);
         }, 3000);
       }
@@ -368,17 +397,10 @@ const HomeScreen = ({ navigation }: Props) => {
     }
   };
 
-  const startOnboardingFlow = () => {
-    if (isTyping) return; // Éviter les doublons si déjà en train de taper
-    console.log('startOnboardingFlow - currentQuestionIndex:', currentQuestionIndex);
-    setIsTyping(true);
-    const message = getCurrentMessage();
-    console.log('Message à afficher:', message);
-    typeMessage(message, 0);
-  };
 
 
-  const handleInputSubmit = async (value: string) => {
+
+  const handleInputSubmit = useCallback(async (value: string) => {
     if (!value.trim() || currentQuestionIndex >= questions.length) return;
 
     const currentQuestion = questions[currentQuestionIndex];
@@ -515,7 +537,7 @@ const HomeScreen = ({ navigation }: Props) => {
       // Validation err, do nothing
       console.error(e);
     }
-  };
+  }, [userInfo, currentQuestionIndex, questions]);
 
   const handleSkipQuestion = () => {
     if (currentQuestionIndex >= questions.length) return;
@@ -847,17 +869,7 @@ const HomeScreen = ({ navigation }: Props) => {
 
 
 
-  const typeMessage = (message: string, index: number) => {
-    if (index < message.length) {
-      setDisplayedText(message.substring(0, index + 1));
-      setTimeout(() => {
-        typeMessage(message, index + 1);
-      }, 50); // Vitesse de frappe
-    } else {
-      // Message entièrement tapé
-      setIsTyping(false);
-    }
-  };
+
 
 
 
@@ -887,6 +899,8 @@ const HomeScreen = ({ navigation }: Props) => {
           showsVerticalScrollIndicator={false}
           contentContainerStyle={{ paddingBottom: 100 }}
         >
+
+
           {/* Header */}
           <View style={styles.header}>
             <View style={{ flex: 1 }}>
@@ -972,6 +986,173 @@ const HomeScreen = ({ navigation }: Props) => {
                 <View style={[styles.miniProgressFill, { width: '78%', backgroundColor: '#039790' }]} />
               </View>
             </TouchableOpacity>
+          </View>
+
+          {/* Missions du jour */}
+          <View style={{
+            backgroundColor: '#FFFFFF',
+            borderRadius: 24,
+            marginBottom: 24,
+            flexDirection: 'row',
+            overflow: 'hidden',
+            borderWidth: 1,
+            borderColor: '#F1F5F9',
+            ...Platform.select({
+              ios: {
+                shadowColor: '#000',
+                shadowOffset: { width: 0, height: 2 },
+                shadowOpacity: 0.05,
+                shadowRadius: 8,
+              },
+              android: {
+                elevation: 2,
+              },
+              default: {
+                // @ts-ignore
+                boxShadow: '0 2px 8px rgba(0, 0, 0, 0.05)'
+              }
+            })
+          }}>
+            {/* Left side: Gauge & Label */}
+            <View style={{
+              backgroundColor: '#FEF3C7',
+              width: 140,
+              paddingVertical: 20,
+              paddingHorizontal: 10,
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}>
+              {/* Fake circular progress (arc) */}
+              <View style={{
+                position: 'relative',
+                width: 90,
+                height: 90,
+                alignItems: 'center',
+                justifyContent: 'center',
+                marginBottom: 10,
+              }}>
+                {/* Arc background */}
+                <View style={{
+                  position: 'absolute',
+                  width: 90,
+                  height: 90,
+                  borderRadius: 45,
+                  borderWidth: 8,
+                  borderColor: '#E5E7EB',
+                  borderBottomColor: 'transparent',
+                  transform: [{ rotate: '-45deg' }]
+                }} />
+                {/* Arc progress */}
+                <View style={{
+                  position: 'absolute',
+                  width: 90,
+                  height: 90,
+                  borderRadius: 45,
+                  borderWidth: 8,
+                  borderColor: '#F59E0B',
+                  borderBottomColor: 'transparent',
+                  borderRightColor: 'transparent',
+                  transform: [{ rotate: '-45deg' }]
+                }} />
+                
+                <View style={{ alignItems: 'center', marginTop: -5 }}>
+                  <Text style={{ fontSize: 32, fontWeight: '900', color: '#F59E0B' }}>75</Text>
+                  <Text style={{ fontSize: 12, fontWeight: '700', color: '#9CA3AF', marginTop: -4 }}>/ 100</Text>
+                </View>
+              </View>
+
+              <View style={{
+                backgroundColor: '#FEF9C3',
+                borderRadius: 20,
+                paddingVertical: 8,
+                paddingHorizontal: 16,
+                marginTop: 8,
+                borderWidth: 1,
+                borderColor: '#FEF08A'
+              }}>
+                <Text style={{ fontSize: 13, fontWeight: '800', color: '#D97706', textAlign: 'center' }}>Stress ·{'\n'}Surpoids</Text>
+              </View>
+            </View>
+
+            {/* Right side: Missions list */}
+            <View style={{
+              flex: 1,
+              backgroundColor: '#FFFFFF',
+              padding: 16,
+              justifyContent: 'center'
+            }}>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+                <Text style={{ fontSize: 18, fontWeight: '800', color: '#0F172A' }}>Missions du jour</Text>
+                <View style={{ backgroundColor: '#F1F5F9', paddingHorizontal: 12, paddingVertical: 4, borderRadius: 12 }}>
+                  <Text style={{ fontSize: 13, fontWeight: '800', color: '#64748B' }}>0/3</Text>
+                </View>
+              </View>
+
+              <View style={{ gap: 10 }}>
+                {/* Item 1 */}
+                <View style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  backgroundColor: '#FFFFFF',
+                  borderRadius: 16,
+                  padding: 12,
+                  borderWidth: 1,
+                  borderColor: '#E2E8F0',
+                  ...Platform.select({
+                    ios: { shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.02, shadowRadius: 2 },
+                    android: { elevation: 1 },
+                  })
+                }}>
+                  <Text style={{ fontSize: 18, marginRight: 12 }}>🫁</Text>
+                  <Text style={{ flex: 1, fontSize: 15, fontWeight: '600', color: '#475569' }}>3 min de respiration</Text>
+                  <View style={{ backgroundColor: '#ECFDF5', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10 }}>
+                    <Text style={{ fontSize: 13, fontWeight: '900', color: '#059669' }}>+3</Text>
+                  </View>
+                </View>
+
+                {/* Item 2 */}
+                <View style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  backgroundColor: '#FFFFFF',
+                  borderRadius: 16,
+                  padding: 12,
+                  borderWidth: 1,
+                  borderColor: '#E2E8F0',
+                  ...Platform.select({
+                    ios: { shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.02, shadowRadius: 2 },
+                    android: { elevation: 1 },
+                  })
+                }}>
+                  <Text style={{ fontSize: 18, marginRight: 12 }}>🚶</Text>
+                  <Text style={{ flex: 1, fontSize: 15, fontWeight: '600', color: '#475569' }}>10 min de marche</Text>
+                  <View style={{ backgroundColor: '#ECFDF5', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10 }}>
+                    <Text style={{ fontSize: 13, fontWeight: '900', color: '#059669' }}>+4</Text>
+                  </View>
+                </View>
+
+                {/* Item 3 */}
+                <View style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  backgroundColor: '#FFFFFF',
+                  borderRadius: 16,
+                  padding: 12,
+                  borderWidth: 1,
+                  borderColor: '#E2E8F0',
+                  ...Platform.select({
+                    ios: { shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.02, shadowRadius: 2 },
+                    android: { elevation: 1 },
+                  })
+                }}>
+                  <Text style={{ fontSize: 18, marginRight: 12 }}>🥗</Text>
+                  <Text style={{ flex: 1, fontSize: 15, fontWeight: '600', color: '#475569' }}>Éviter le sucre ce soir</Text>
+                  <View style={{ backgroundColor: '#ECFDF5', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10 }}>
+                    <Text style={{ fontSize: 13, fontWeight: '900', color: '#059669' }}>+2</Text>
+                  </View>
+                </View>
+              </View>
+            </View>
           </View>
 
           {/* Premium Wallet Card */}
@@ -1178,7 +1359,7 @@ const HomeScreen = ({ navigation }: Props) => {
 
             <TouchableOpacity
               style={styles.aiChatButton}
-              onPress={() => navigation.navigate('Consultation')}
+              onPress={() => navigation.navigate('Consultation' as any)}
             >
               <LinearGradient
                 colors={['#8B5CF6', '#7C3AED']}
@@ -1550,6 +1731,60 @@ const HomeScreen = ({ navigation }: Props) => {
             })()
           }
 
+          {/* Bloc Vitalité-Alpha pour les hommes */}
+          {
+            userInfo.sexe === 'Homme' && (
+              <View style={styles.alphaVitalityCard}>
+                <View style={styles.alphaHeader}>
+                  <View style={styles.alphaIconContainer}>
+                    <Ionicons name="flash-outline" size={24} color="#0284C7" />
+                  </View>
+                  <View style={styles.alphaTitleContainer}>
+                    <Text style={styles.alphaTitle}>Vitalité-Alpha</Text>
+                    <Text style={styles.alphaSubtitle}>Optimisez votre performance et votre santé</Text>
+                  </View>
+                  <View style={[styles.aiStatusBadge, { backgroundColor: '#0284C7' }]}>
+                    <Text style={[styles.aiStatusText, { marginLeft: 0 }]}>ALPHA</Text>
+                  </View>
+                </View>
+
+                <View style={styles.alphaContent}>
+                  <View style={styles.alphaStats}>
+                    <View style={styles.alphaStat}>
+                      <Text style={styles.alphaStatNumber}>{cardioRisk || 'Faible'}</Text>
+                      <Text style={styles.alphaStatLabel}>RISQUE CARDIO</Text>
+                    </View>
+                    <View style={styles.alphaStat}>
+                      <Text style={styles.alphaStatNumber}>78%</Text>
+                      <Text style={styles.alphaStatLabel}>SCORE VITALITÉ</Text>
+                    </View>
+                    <View style={styles.alphaStat}>
+                      <Text style={styles.alphaStatNumber}>24</Text>
+                      <Text style={styles.alphaStatLabel}>ÂGE CARDIAQUE</Text>
+                    </View>
+                  </View>
+
+                  <View style={styles.alphaActions}>
+                    <Pressable
+                      style={styles.alphaButton}
+                      onPress={() => navigation.navigate('PreventionHome')}
+                    >
+                      <Ionicons name="fitness-outline" size={20} color="#0369A1" />
+                      <Text style={styles.alphaButtonText}>Entraînement</Text>
+                    </Pressable>
+                    <Pressable
+                      style={styles.alphaButton}
+                      onPress={() => navigation.navigate('Consultation' as any)}
+                    >
+                      <Ionicons name="bar-chart-outline" size={20} color="#0369A1" />
+                      <Text style={styles.alphaButtonText}>Analyses</Text>
+                    </Pressable>
+                  </View>
+                </View>
+              </View>
+            )
+          }
+
           {/* IMC Pro Card */}
           <View style={styles.imcCard}>
             <View style={styles.imcHeader}>
@@ -1605,7 +1840,7 @@ const HomeScreen = ({ navigation }: Props) => {
           {/* Consultation */}
           <Pressable
             style={({ pressed }) => [{ opacity: pressed ? 0.8 : 1 }]}
-            onPress={() => navigation.navigate('Consultation')}
+            onPress={() => navigation.navigate('BodyPartSelection')}
           >
             <LinearGradient
               colors={['#238f89ff', '#034b42ff']} // De la couleur principale à une teinte plus foncée
@@ -2539,6 +2774,87 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '500',
     color: '#F97316',
+  },
+  // Styles pour le bloc Vitalité-Alpha (Hommes)
+  alphaVitalityCard: {
+    backgroundColor: '#F8FAFC',
+    borderRadius: 16,
+    padding: 16,
+    marginBottom: 30,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  alphaHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 20,
+  },
+  alphaIconContainer: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: '#E0F2FE',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 12,
+  },
+  alphaTitleContainer: {
+    flex: 1,
+  },
+  alphaTitle: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    color: '#0F172A',
+    marginBottom: 2,
+  },
+  alphaSubtitle: {
+    fontSize: 14,
+    color: '#64748B',
+  },
+  alphaContent: {
+    gap: 20,
+  },
+  alphaStats: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    backgroundColor: '#F1F5F9',
+    borderRadius: 12,
+    padding: 16,
+  },
+  alphaStat: {
+    alignItems: 'center',
+    flex: 1,
+  },
+  alphaStatNumber: {
+    fontSize: 22,
+    fontWeight: 'bold',
+    color: '#0284C7',
+    marginBottom: 4,
+  },
+  alphaStatLabel: {
+    fontSize: 11,
+    color: '#64748B',
+    textAlign: 'center',
+  },
+  alphaActions: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  alphaButton: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#E0F2FE',
+    borderRadius: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    gap: 8,
+  },
+  alphaButtonText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#0369A1',
   },
   aiBadge: {
     backgroundColor: '#0D9488',

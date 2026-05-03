@@ -174,7 +174,7 @@ export default function TraitementScreen() {
   const [bilans, setBilans] = useState<BilanPhysique[]>([]);
   const [scanning, setScanning] = useState(false);
   const [selectedBilan, setSelectedBilan] = useState<BilanPhysique | null>(null);
-  const [activeTab, setActiveTab] = useState<'bilans' | 'carnet'>('bilans');
+  const [activeTab, setActiveTab] = useState<'bilans' | 'carnet'>('carnet');
 
   const loadBilans = useCallback(async () => {
     const data = await BilansService.getAllBilans();
@@ -262,11 +262,11 @@ export default function TraitementScreen() {
 
         {/* Global Tab Switcher */}
         <View style={s.tabContainer}>
-          <Pressable onPress={() => setActiveTab('bilans')} style={[s.tabButton, activeTab === 'bilans' && s.activeTabButton]}>
-            <Text style={[s.tabText, activeTab === 'bilans' && s.activeTabText]}>Bilans & Analyses</Text>
-          </Pressable>
           <Pressable onPress={() => setActiveTab('carnet')} style={[s.tabButton, activeTab === 'carnet' && s.activeTabButton]}>
             <Text style={[s.tabText, activeTab === 'carnet' && s.activeTabText]}>Vaccins</Text>
+          </Pressable>
+          <Pressable onPress={() => setActiveTab('bilans')} style={[s.tabButton, activeTab === 'bilans' && s.activeTabButton]}>
+            <Text style={[s.tabText, activeTab === 'bilans' && s.activeTabText]}>Bilans & Analyses</Text>
           </Pressable>
         </View>
 

@@ -67,7 +67,7 @@ export class PatientSummaryService {
             if (htaLogs && htaLogs.length > 0) {
                 summary += `\nDERNIÈRES MESURES DE TENSION (HTA):\n`;
                 htaLogs.slice(0, 3).forEach(l => {
-                    summary += `- ${l.date_heure}: ${l.systolique}/${l.diastolique} mmHg (Pouls: ${l.pouls || '?'})\n`;
+                    summary += `- ${l.date_heure}: ${l.systolique / 10}/${l.diastolique / 10} cmHg (Pouls: ${l.pouls || '?'})\n`;
                 });
             }
 

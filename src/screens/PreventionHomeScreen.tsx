@@ -4,19 +4,40 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useEffect, useState } from 'react';
 
 const { width } = Dimensions.get('window');
 
 export default function PreventionHomeScreen() {
     const navigation = useNavigation<any>();
+    const [userGender, setUserGender] = useState<string | null>(null);
 
-    const CategoryCard = ({ title, subtitle, icon, colors, route, badge, textColor = "#fff", iconColor = "#fff" }: any) => (
+    useEffect(() => {
+        loadProfile();
+    }, []);
+
+    const loadProfile = async () => {
+        try {
+            const savedProfile = await AsyncStorage.getItem('user_profile_local');
+            if (savedProfile) {
+                const data = JSON.parse(savedProfile);
+                if (data && data.sexe) {
+                    setUserGender(data.sexe);
+                }
+            }
+        } catch (e) {
+            console.error('Error loading profile in PreventionHome:', e);
+        }
+    };
+
+    const CategoryCard = ({ title, subtitle, icon, colors, route, routeParams, badge, textColor = "#fff", iconColor = "#fff" }: any) => (
         <Pressable
             style={({ pressed }) => [
                 styles.catCard,
                 { transform: [{ scale: pressed ? 0.98 : 1 }] }
             ]}
-            onPress={() => navigation.navigate(route)}
+            onPress={() => routeParams ? navigation.navigate(route, routeParams) : navigation.navigate(route)}
         >
             <LinearGradient
                 colors={colors}
@@ -61,7 +82,7 @@ export default function PreventionHomeScreen() {
                 <View style={styles.hubContainer}>
                     <CategoryCard
                         title="Parcours HTA"
-                        subtitle="Protection contre l'AVC & Suivi TA"
+                        subtitle="Protection AVC & Risque (2 min)"
                         icon="heart"
                         colors={['#3B82F6', '#1E40AF']}
                         route="HTAPrevention"
@@ -70,7 +91,7 @@ export default function PreventionHomeScreen() {
 
                     <CategoryCard
                         title="Parcours Diabète"
-                        subtitle="Evite le diabète ou ses complications"
+                        subtitle="Éviter complications & Risque (2 min)"
                         icon="medical"
                         colors={['#10B981', '#065F46']}
                         route="DiabetePrevention"
@@ -78,15 +99,58 @@ export default function PreventionHomeScreen() {
                     />
 
                     <CategoryCard
-                        title="Cancer du sein"
-                        subtitle="Dépistage et auto-palpation"
-                        icon="ribbon"
-                        colors={['#FFF1F2', '#FFE4E6']}
-                        route="CancerDashboard"
-                        badge="SANTÉ"
-                        textColor="#1E293B"
+                        title="Retour à l’Équilibre"
+                        subtitle="Ramène ta tension ou ta glycémie à la normale"
+                        icon="compass"
+                        colors={['#0F172A', '#039790']}
+                        route="EquilibreDashboard"
+                        badge="PROGRAMME"
                     />
+
+                    <CategoryCard
+                        title="Évaluation Repas"
+                        subtitle="Connaître la charge glycémique de son repas"
+                        icon="restaurant"
+                        colors={['#8B5CF6', '#5B21B6']}
+                        route="MealEvaluation"
+                        badge="NOUVEAU"
+                    />
+
+                    <CategoryCard
+                        title="Besoin d'un psychologue"
+                        subtitle="Prendre rendez-vous avec un spécialiste"
+                        icon="heart-half"
+                        colors={['#EC4899', '#BE185D']}
+                        route="PsychologyAssessment"
+                        badge="SOUTIEN"
+                    />
+
+                    {(userGender === 'Féminin' || userGender === 'Femme') && (
+                        <CategoryCard
+                            title="Cancer du sein"
+                            subtitle="Dépistage et auto-palpation"
+                            icon="ribbon"
+                            colors={['#FFF1F2', '#FFE4E6']}
+                            route="CancerDashboard"
+                            badge="SANTÉ"
+                            textColor="#1E293B"
+                        />
+                    )}
+
+                    {(userGender === 'Masculin' || userGender === 'Homme') && (
+                        <CategoryCard
+                            title="Parcours Prostate"
+                            subtitle="Dépistage et santé masculine"
+                            icon="shield-checkmark"
+                            colors={['#E0F2FE', '#BAE6FD']}
+                            route="ProstatePrevention"
+                            badge="SANTÉ"
+                            textColor="#1E293B"
+                        />
+                    )}
                 </View>
+
+
 
                 {/* AI Tip */}
                 <View style={styles.aiBox}>

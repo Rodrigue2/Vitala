@@ -88,7 +88,7 @@ export default function AuthSelectionScreen({ navigation }: Props) {
                         <TouchableOpacity
                             style={styles.primaryButton}
                             activeOpacity={0.8}
-                            onPress={handleLogin}
+                            onPress={handleSignup}
                         >
                             <LinearGradient
                                 colors={['#039790', '#02665E']}
@@ -96,18 +96,18 @@ export default function AuthSelectionScreen({ navigation }: Props) {
                                 end={{ x: 1, y: 1 }}
                                 style={styles.buttonGradient}
                             >
-                                <Text style={styles.primaryButtonText}>Se connecter</Text>
-                                <Ionicons name="log-in-outline" size={22} color="#FFF" />
+                                <Text style={styles.primaryButtonText}>S'inscrire</Text>
+                                <Ionicons name="person-add-outline" size={22} color="#FFF" />
                             </LinearGradient>
                         </TouchableOpacity>
 
                         <TouchableOpacity
                             style={styles.secondaryButton}
                             activeOpacity={0.7}
-                            onPress={handleSignup}
+                            onPress={handleLogin}
                         >
-                            <Text style={styles.secondaryButtonText}>S'inscrire</Text>
-                            <Ionicons name="person-add-outline" size={20} color="#039790" />
+                            <Text style={styles.secondaryButtonText}>Se connecter</Text>
+                            <Ionicons name="log-in-outline" size={20} color="#039790" />
                         </TouchableOpacity>
                     </View>
 

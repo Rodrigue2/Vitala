@@ -1,9 +1,10 @@
 import React from 'react';
-import { View, Text, StyleSheet, ScrollView, Platform, Pressable } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Platform, Pressable, Alert } from 'react-native';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../navigation/types';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
 import { PharmacyService, Ordonnance, OrdonnanceDetail } from '../services/PharmacyService';
 import { getPatientProfile, saveTraitement, updateOrdonnanceStatus } from '../services/database';
 
@@ -31,52 +32,24 @@ const DetailOrdonnanceScreen = ({ route, navigation }: Props) => {
   const [loading, setLoading] = React.useState(true);
   const [isActivating, setIsActivating] = React.useState(false);
 
-  const handleActivateTraitement = async () => {
-    if (!ordonnance) return;
-    setIsActivating(true);
-    try {
-      for (const med of details) {
-        let frequence = 1;
-        let rappels = ['08:00'];
+  // handleActivateTraitement supprimé à la demande de l'utilisateur
 
-        const posStr = (med.posologie || '').toLowerCase();
-        if (posStr.includes('matin') && posStr.includes('soir') && posStr.includes('midi')) {
-          frequence = 3;
-          rappels = ['08:00', '13:00', '20:00'];
-        } else if (posStr.includes('matin') && posStr.includes('soir')) {
-          frequence = 2;
-          rappels = ['08:00', '20:00'];
-        } else if (posStr.includes('2')) {
-          frequence = 2;
-          rappels = ['08:00', '20:00'];
-        } else if (posStr.includes('3')) {
-          frequence = 3;
-          rappels = ['08:00', '13:00', '20:00'];
-        } else if (posStr.includes('soir')) {
-          frequence = 1;
-          rappels = ['20:00'];
-        }
-
-        await saveTraitement({
-          nom_medicament: med.nom_medicament,
-          dosage: med.dosage,
-          frequence_journaliere: frequence,
-          rappels,
-          notes: `Durée: ${med.duree || 'Non spécifiée'}. ${med.instructions || ''}`
-        });
-      }
-
-      await updateOrdonnanceStatus(ordonnance.id, 'en_cours');
-
-      // Update local state temporarily before redirect
-      setOrdonnance({ ...ordonnance, statut: 'en_cours' } as Ordonnance);
-
-      navigation.navigate('Traitement' as any); // Navigate to treatment screen
-    } catch (error) {
-      console.error('Error activating treatment:', error);
-    } finally {
-      setIsActivating(false);
-    }
+  const handleSendToPharmacy = () => {
+    Alert.alert(
+      "Assurance requise ?",
+      "Voulez-vous ajouter une carte d'assurance à votre demande pour la pharmacie ?",
+      [
+        {
+          text: "Oui",
+          onPress: () => navigation.navigate('DocumentGallery', { documentType: 'insurance_card', mode: 'select', ordonnanceId: id }),
+        },
+        {
+          text: "Non",
+          onPress: () => navigation.navigate('PharmacySelection', { ordonnanceId: id }),
+        },
+        { text: "Annuler", style: "cancel" }
+      ]
+    );
   };
 
 
@@ -222,18 +195,25 @@ const DetailOrdonnanceScreen = ({ route, navigation }: Props) => {
 
         <Text style={styles.legal}>Ce document est confidentiel. Conservation recommandée 6 mois.</Text>
 
-        {ordonnance.statut !== 'en_cours' && ordonnance.statut !== 'termine' && (
+        {/* Bouton "Activer le traitement" supprimé à la demande de l'utilisateur */}
+
+        {ordonnance.statut !== 'termine' && (
           <Pressable
-            onPress={handleActivateTraitement}
+            onPress={handleSendToPharmacy}
             style={({ pressed }) => [
-              styles.activateBtn,
-              pressed && { opacity: 0.8 },
-              isActivating && { opacity: 0.5 }
+              styles.activateBtnContainer,
+              pressed && { transform: [{ scale: 0.98 }], opacity: 0.9 }
             ]}
-            disabled={isActivating || details.length === 0}
           >
-            <Ionicons name="play-circle" size={24} color="#FFF" />
-            <Text style={styles.activateBtnText}>{isActivating ? 'Activation en cours...' : 'Activer le traitement'}</Text>
+            <LinearGradient
+              colors={['#2563EB', '#1E3A8A']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 0 }}
+              style={styles.activateBtnGradient}
+            >
+              <Ionicons name="paper-plane" size={22} color="#FFF" />
+              <Text style={styles.activateBtnText}>Envoyer à la pharmacie</Text>
+            </LinearGradient>
           </Pressable>
         )}
       </ScrollView>
@@ -373,20 +353,24 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginBottom: 20,
   },
-  activateBtn: {
+  activateBtnContainer: {
+    width: '100%',
+    maxWidth: 760,
+    marginTop: 20,
+    shadowColor: '#2563EB',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.3,
+    shadowRadius: 15,
+    elevation: 8,
+  },
+  activateBtnGradient: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#039790',
-    paddingVertical: 16,
-    borderRadius: 12,
-    marginTop: 10,
-    marginHorizontal: 16,
-    shadowColor: '#039790',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.25,
-    shadowRadius: 8,
-    elevation: 5,
+    paddingVertical: 18,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.1)',
   },
   activateBtnText: {
     color: '#FFF',

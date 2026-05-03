@@ -5,6 +5,7 @@
 
 class SecurityService {
     private static instance: SecurityService;
+    private backgroundTimestamp: number | null = null;
     private skipNextLock: boolean = false;
 
     private constructor() { }
@@ -17,16 +18,38 @@ class SecurityService {
     }
 
     /**
-     * Sets whether the next app state change (e.g. returning from camera) should trigger the security lock.
-     * @param value boolean
+     * Records the current time when the app goes to background.
+     */
+    public onBackground(): void {
+        this.backgroundTimestamp = Date.now();
+        console.log('🛡️ [SECURITY] App backgrounded at:', this.backgroundTimestamp);
+    }
+
+    /**
+     * Returns the number of seconds the app has been in background.
+     */
+    public getBackgroundDurationInSeconds(): number {
+        if (!this.backgroundTimestamp) return 0;
+        return (Date.now() - this.backgroundTimestamp) / 1000;
+    }
+
+    /**
+     * Resets the background timer.
+     */
+    public clearBackgroundTimestamp(): void {
+        this.backgroundTimestamp = null;
+    }
+
+    /**
+     * Sets whether the next app state change should trigger the security lock.
      */
     public setSkipNextLock(value: boolean): void {
         this.skipNextLock = value;
+        console.log('🛡️ [SECURITY] Skip next lock set to:', value);
     }
 
     /**
      * Checks if the security lock should be skipped and RESETS the flag.
-     * @returns boolean
      */
     public shouldSkipAndReset(): boolean {
         if (this.skipNextLock) {

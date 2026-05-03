@@ -6,7 +6,6 @@
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
-    "newArchEnabled": false,
     "splash": {
       "image": "./assets/splash-icon.png",
       "resizeMode": "contain",
@@ -28,7 +27,19 @@
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
-      "expo-sqlite"
+      "expo-sqlite",
+      [
+        "expo-notifications",
+        {
+          "mode": "local"
+        }
+      ],
+      [
+        "expo-sensors",
+        {
+          "motionPermission": "Vitalia utilise vos pas pour valider vos missions de santé."
+        }
+      ]
     ],
     "extra": {
       "eas": {

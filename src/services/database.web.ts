@@ -322,7 +322,8 @@ export const saveHealthScoreHistory = async (data: {
     s_prevention: number,
     facteurs_faibles: string[],
     answers: any,
-    composants?: any
+    composants?: any,
+    date_test?: string
 }): Promise<void> => {
     try {
         const codeDossier = await getActiveDossierCode();
@@ -332,7 +333,7 @@ export const saveHealthScoreHistory = async (data: {
             ...data,
             id: Date.now(),
             code_dossier: codeDossier,
-            date_test: new Date().toISOString(),
+            date_test: data.date_test || new Date().toISOString(),
             composants: data.composants // Ensure components are saved
         };
         localStorage.setItem('vitala_health_history_' + codeDossier, JSON.stringify([newEntry, ...existing]));
@@ -630,6 +631,18 @@ export const getGlucoseLogs = async (): Promise<GlucoseLogEntry[]> => {
         const raw = localStorage.getItem(GLUCOSE_LOGS_KEY);
         return raw ? JSON.parse(raw) : [];
     } catch { return []; }
+};
+
+export const getGlucoseHistory = async (limit: number = 50): Promise<GlucoseLogEntry[]> => {
+    const logs = await getGlucoseLogs();
+    // Sort by date_heure DESC
+    const sorted = [...logs].sort((a, b) => {
+        const da = a.date_heure ? new Date(a.date_heure).getTime() : 0;
+        const db = b.date_heure ? new Date(b.date_heure).getTime() : 0;
+        return db - da;
+    });
+    // Filter for logs that have either a glucose value OR a meal evaluation (cg_totale)
+    return sorted.filter(l => (l.value !== undefined && l.value !== null) || (l as any).cg_totale !== undefined).slice(0, limit);
 };
 
 // ──────────────────────────────────────────────

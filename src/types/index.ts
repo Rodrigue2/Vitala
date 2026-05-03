@@ -8,6 +8,8 @@ export interface Pharmacy {
     quartier: string;
     contacts?: string;
     localisation?: string;
+    lat?: number;
+    lon?: number;
 }
 
 // Nouvelle structure Ordonnance

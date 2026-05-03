@@ -72,7 +72,7 @@ function calculateAge(d: number, m: number, y: number) {
 
 export default function SignupScreen() {
   const navigation = useNavigation<any>();
-  const [step, setStep] = useState<Step>('gender');
+  const [step, setStep] = useState<Step>('phone');
 
   useEffect(() => {
     // L'auto-login est maintenant géré par AuthSelection
@@ -87,18 +87,18 @@ export default function SignupScreen() {
   const [infoModalContent, setInfoModalContent] = useState('');
 
   const [language, setLanguage] = useState<Language | null>(null);
-  const [gender, setGender] = useState<string | null>(null);
-  const [lastName, setLastName] = useState('');
-  const [firstName, setFirstName] = useState('');
+  const [gender, setGender] = useState<string | null>('male');
+  const [lastName, setLastName] = useState('Utilisateur');
+  const [firstName, setFirstName] = useState('Vitalia');
 
   const today = useMemo(() => new Date(), []);
   const [day, setDay] = useState(today.getDate());
   const [month, setMonth] = useState(today.getMonth() + 1);
   const [year, setYear] = useState(today.getFullYear());
   const [heightUnit, setHeightUnit] = useState<'cm' | 'in'>('cm');
-  const [heightCm, setHeightCm] = useState<number>(170);
+  const [heightCm, setHeightCm] = useState<number>(0);
   const [weightUnit, setWeightUnit] = useState<'kg' | 'lb'>('kg');
-  const [weightKg, setWeightKg] = useState<number>(70);
+  const [weightKg, setWeightKg] = useState<number>(0);
   const [phone, setPhone] = useState('');
   const [termsAccepted, setTermsAccepted] = useState(false);
 
@@ -138,11 +138,8 @@ export default function SignupScreen() {
             borderRadius: 22,
             overflow: 'hidden',
             opacity: disabled ? 0.4 : (pressed ? 0.9 : 1),
-            shadowColor: '#039790',
-            shadowOffset: { width: 0, height: 8 },
-            shadowOpacity: 0.25,
-            shadowRadius: 15,
-            elevation: 5
+            borderWidth: 1,
+            borderColor: disabled ? 'transparent' : 'rgba(3, 151, 144, 0.1)'
           }
         ]}
       >
@@ -313,11 +310,12 @@ export default function SignupScreen() {
                 <Ionicons name="call-outline" size={24} color="#039790" />
                 <TextInput
                   value={phone}
-                  onChangeText={setPhone}
-                  placeholder="00 00 00 00 00"
+                  onChangeText={(text) => setPhone(text.replace(/[^0-9]/g, ''))}
+                  placeholder="Ex: 0700000000"
                   placeholderTextColor="#94A3B8"
                   style={styles.input}
-                  keyboardType="phone-pad"
+                  keyboardType="number-pad"
+                  maxLength={10}
                   autoFocus
                 />
               </View>
@@ -326,7 +324,7 @@ export default function SignupScreen() {
             <NextGradientButton
               label="Continuer"
               onPress={() => { setStep(isEditing ? 'done' : 'terms'); }}
-              disabled={phone.length < 8}
+              disabled={phone.length !== 10}
             />
           </View>
         )}
@@ -379,7 +377,9 @@ export default function SignupScreen() {
             <View style={{ flex: 1 }} />
             <NextGradientButton
               label="Accepter et Continuer"
-              onPress={() => setStep('done')}
+              onPress={() => {
+                setStep('done');
+              }}
               disabled={!termsAccepted}
             />
           </View>
@@ -392,68 +392,19 @@ export default function SignupScreen() {
             <View style={styles.summaryCard}>
               <Ionicons
                 name="sparkles"
-                size={220}
+                size={180}
                 color="#039790"
-                style={{ position: 'absolute', right: -40, bottom: -60, opacity: 0.04 }}
+                style={{ position: 'absolute', right: -40, bottom: -60, opacity: 0.1 }}
               />
-              <Pressable
-                onPress={() => { setIsEditing(true); setStep('gender'); }}
-                style={({ pressed }) => [styles.summaryRow, pressed && { backgroundColor: 'rgba(0,0,0,0.02)' }]}
-              >
-                <View style={styles.summaryLabelWrap}>
-                  <View style={styles.summaryIconBox}>
-                    <Ionicons name="male-female" size={16} color="#039790" />
-                  </View>
-                  <Text style={styles.summaryLabel}>Sexe</Text>
+              <View style={{ alignItems: 'center', paddingVertical: 20 }}>
+                <View style={styles.successIconCircle}>
+                  <Ionicons name="checkmark-circle" size={80} color="#039790" />
                 </View>
-                <Text style={styles.summaryValue}>{gender === 'male' ? 'Homme' : 'Femme'}</Text>
-                <Ionicons name="chevron-forward" size={14} color="#CBD5E1" style={{ marginLeft: 8 }} />
-              </Pressable>
-              <View style={styles.summaryDivider} />
-
-              <Pressable
-                onPress={() => { setIsEditing(true); setStep('fullName'); }}
-                style={({ pressed }) => [styles.summaryRow, pressed && { backgroundColor: 'rgba(0,0,0,0.02)' }]}
-              >
-                <View style={styles.summaryLabelWrap}>
-                  <View style={styles.summaryIconBox}>
-                    <Ionicons name="person" size={16} color="#039790" />
-                  </View>
-                  <Text style={styles.summaryLabel}>Identité</Text>
-                </View>
-                <Text style={styles.summaryValue}>{lastName} {firstName}</Text>
-                <Ionicons name="chevron-forward" size={14} color="#CBD5E1" style={{ marginLeft: 8 }} />
-              </Pressable>
-              <View style={styles.summaryDivider} />
-
-              <Pressable
-                onPress={() => { setIsEditing(true); setStep('dob'); }}
-                style={({ pressed }) => [styles.summaryRow, pressed && { backgroundColor: 'rgba(0,0,0,0.02)' }]}
-              >
-                <View style={styles.summaryLabelWrap}>
-                  <View style={styles.summaryIconBox}>
-                    <Ionicons name="calendar" size={16} color="#039790" />
-                  </View>
-                  <Text style={styles.summaryLabel}>Âge</Text>
-                </View>
-                <Text style={styles.summaryValue}>{calculateAge(day, month, year)} ans</Text>
-                <Ionicons name="chevron-forward" size={14} color="#CBD5E1" style={{ marginLeft: 8 }} />
-              </Pressable>
-              <View style={styles.summaryDivider} />
-
-              <Pressable
-                onPress={() => { setIsEditing(true); setStep('phone'); }}
-                style={({ pressed }) => [styles.summaryRow, pressed && { backgroundColor: 'rgba(0,0,0,0.02)' }]}
-              >
-                <View style={styles.summaryLabelWrap}>
-                  <View style={styles.summaryIconBox}>
-                    <Ionicons name="call" size={16} color="#039790" />
-                  </View>
-                  <Text style={styles.summaryLabel}>Téléphone</Text>
-                </View>
-                <Text style={styles.summaryValue}>{phone}</Text>
-                <Ionicons name="chevron-forward" size={14} color="#CBD5E1" style={{ marginLeft: 8 }} />
-              </Pressable>
+                <Text style={[styles.title, { fontSize: 24, marginTop: 20 }]}>Tout est prêt !</Text>
+                <Text style={[styles.subtitle, { paddingHorizontal: 20 }]}>
+                  Vous avez accepté les conditions. Vous pouvez maintenant commencer votre voyage avec Vitalia.
+                </Text>
+              </View>
             </View>
 
             <View style={{ flex: 1 }} />
@@ -472,8 +423,23 @@ export default function SignupScreen() {
                   isComplete: true
                 };
 
-                try {
-                  const dob = `${year}-${month.toString().padStart(2, '0')}-${day.toString().padStart(2, '0')}`;
+                  try {
+                    const dob = `${year}-${month.toString().padStart(2, '0')}-${day.toString().padStart(2, '0')}`;
+
+                    // Cleanup ALL previous session data dynamically
+                    const allKeys = await AsyncStorage.getAllKeys();
+                    const keysToClear = allKeys.filter(key => 
+                      key.startsWith('vitalia_') || 
+                      key.startsWith('@health_') || 
+                      key.startsWith('@psychology_') || 
+                      key.startsWith('@equilibre_') ||
+                      key.startsWith('health_score') ||
+                      ['user_profile_local', 'user_profile_complete', 'userTaille', 'vitala_selected_plan', 'vitala_plan_activated'].includes(key)
+                    );
+                    
+                    if (keysToClear.length > 0) {
+                      await AsyncStorage.multiRemove(keysToClear);
+                    }
 
                   await createFullPatientProfile({
                     nom: lastName,
@@ -486,8 +452,10 @@ export default function SignupScreen() {
                     taille: heightCm,
                     langue: 'fr'
                   });
+                  await AsyncStorage.removeItem('vitala_user_logged_out');
                   await AsyncStorage.setItem('user_profile_complete', 'true');
                   await AsyncStorage.setItem('user_profile_local', JSON.stringify(profile));
+                  await AsyncStorage.setItem('show_health_test_popup', 'true');
                   navigation.reset({ index: 0, routes: [{ name: 'Home' }] });
                 } catch (error) {
                   console.error("Error saving profile:", error);
@@ -499,11 +467,8 @@ export default function SignupScreen() {
                 borderRadius: 100,
                 overflow: 'hidden',
                 opacity: pressed ? 0.9 : 1,
-                shadowColor: '#039790',
-                shadowOffset: { width: 0, height: 10 },
-                shadowOpacity: 0.3,
-                shadowRadius: 18,
-                elevation: 10,
+                borderWidth: 1,
+                borderColor: 'rgba(3, 151, 144, 0.15)',
                 marginBottom: 20
               }]}
             >
@@ -715,12 +680,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     padding: 18,
-    borderRadius: 40,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 5 },
-    shadowOpacity: 0.05,
-    shadowRadius: 12,
-    elevation: 3,
+    borderRadius: 28,
+    borderWidth: 1.2,
+    borderColor: 'rgba(15, 23, 42, 0.08)',
     overflow: 'hidden'
   },
   genderIconCircle: {
@@ -746,14 +708,11 @@ const styles = StyleSheet.create({
   inputWrapper: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(241, 245, 249, 0.9)',
+    backgroundColor: '#FFFFFF',
     borderRadius: 24,
     paddingHorizontal: 20,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 8,
-    elevation: 2
+    borderWidth: 1.2,
+    borderColor: 'rgba(15, 23, 42, 0.08)',
   },
   ctaBtn: {
     paddingVertical: 20,
@@ -774,14 +733,11 @@ const styles = StyleSheet.create({
   },
   proPickerGlass: {
     flexDirection: 'row',
-    backgroundColor: 'rgba(255, 255, 255, 0.6)',
+    backgroundColor: '#FFFFFF',
     borderRadius: 32,
     paddingHorizontal: 10,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.05,
-    shadowRadius: 20,
-    elevation: 5,
+    borderWidth: 1.2,
+    borderColor: 'rgba(15, 23, 42, 0.08)',
   },
   proPickerHighlight: {
     position: 'absolute',
@@ -824,14 +780,13 @@ const styles = StyleSheet.create({
   proDateBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(255,255,255,0.8)',
+    backgroundColor: '#FFFFFF',
     paddingLeft: 20,
     paddingRight: 8,
     paddingVertical: 8,
     borderRadius: 24,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
+    borderWidth: 1,
+    borderColor: 'rgba(3, 151, 144, 0.12)'
   },
   proDateDayMonth: {
     fontSize: 18,
@@ -893,11 +848,8 @@ const styles = StyleSheet.create({
   },
   segmentBtnActive: {
     backgroundColor: '#FFFFFF',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.1,
-    shadowRadius: 8,
-    elevation: 3
+    borderWidth: 1.5,
+    borderColor: '#039790'
   },
   segmentText: {
     color: '#94A3B8',
@@ -908,14 +860,11 @@ const styles = StyleSheet.create({
     color: '#0F172A'
   },
   summaryCard: {
-    backgroundColor: 'rgba(255,255,255,0.85)',
-    borderRadius: 35,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 32,
     padding: 24,
-    shadowColor: '#039790',
-    shadowOffset: { width: 0, height: 15 },
-    shadowOpacity: 0.15,
-    shadowRadius: 30,
-    elevation: 5
+    borderWidth: 1.2,
+    borderColor: 'rgba(15, 23, 42, 0.08)',
   },
   summaryRow: {
     flexDirection: 'row',
@@ -951,6 +900,16 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0,0,0,0.03)',
     marginHorizontal: 10
   },
+  successIconCircle: {
+    width: 120,
+    height: 120,
+    borderRadius: 60,
+    backgroundColor: '#F0FDFA',
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#03979020'
+  },
   flagSmall: {
     fontSize: 18,
   },
@@ -960,11 +919,8 @@ const styles = StyleSheet.create({
     borderRadius: 24,
     padding: 20,
     marginTop: 20,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.05,
-    shadowRadius: 10,
-    elevation: 2
+    borderWidth: 1.2,
+    borderColor: 'rgba(15, 23, 42, 0.08)',
   },
   checkboxRow: {
     flexDirection: 'row',

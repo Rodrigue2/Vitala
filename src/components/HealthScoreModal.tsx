@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import {
     View,
     Text,
@@ -9,32 +9,215 @@ import {
     Animated,
     Modal,
     Pressable,
-    Platform,
     TextInput,
     Image,
     Share,
-    Alert
+    Alert,
+    Vibration,
+    Platform
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
+import { Pedometer } from 'expo-sensors';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { saveHealthScoreHistory, getHealthScoreHistory, getPatientProfile } from '../services/database';
+import { saveHealthScoreHistory, getHealthScoreHistory, getPatientProfile, updateMedicalProfile } from '../services/database';
+import ActivityBlock from './ActivityBlock';
+import { VitaliaSummaryCard } from './VitaliaSummaryCard';
 
 const { width, height } = Dimensions.get('window');
 
-interface HealthScoreModalProps {
-    visible: boolean;
-    onClose: () => void;
-    onComplete?: (score: number) => void;
-    onNavigate?: (route: string) => void;
+import { computeScore, ProfileV2, generateMissionMatrix, META } from '../utils/HealthScoreV2';
+
+const buildProfileV2 = (answers: any, profileWeight: any, profileHeight: any, profileAge: any, profileSex: any): ProfileV2 => {
+    const wt = parseFloat(answers?.biometry?.weight || '0') || parseFloat(profileWeight?.toString() || '0') || 70;
+    const ht = parseFloat(answers?.biometry?.height || '0') || parseFloat(profileHeight?.toString() || '0') || 170;
+    
+    const birthYear = answers?.biometry?.birthYear;
+    let ageVal = parseInt(answers?.heart_age?.civil) || parseInt(profileAge?.toString()) || 30;
+    if (!answers?.heart_age?.civil && birthYear) {
+        ageVal = new Date().getFullYear() - parseInt(birthYear.toString());
+    }
+    ageVal = isNaN(ageVal) ? 30 : ageVal;
+
+    const sexRaw = (answers?.biometry?.gender || answers?.heart_age?.sex || profileSex || '').toString().toUpperCase();
+    const sexe = (sexRaw === 'F' || sexRaw === 'FEMME' || sexRaw === 'FEMININ' || sexRaw === 'FEMALE') ? 'femme' : 'homme';
+
+
+    const qualityMap: Record<string, string> = { bad: 'mauvaise', average: 'moyenne', good: 'bonne' };
+    const stressMap: Record<string, string> = { low: 'faible', moderate: 'modere', high: 'eleve', very_high: 'tres_eleve' };
+    const checkMap: Record<string, string> = { '<1y': '<1an', '1-3y': '1-3ans', '>3y': '>3ans', never: 'jamais' };
+    const examMap: Record<string, string> = { bp: 'tension', sugar: 'glycemie', chol: 'cholesterol' };
+    const maladieMap: Record<string, string> = { htn: 'hypertension', diabetes: 'diabete', heart: 'cardiaque', asthma: 'asthme', chronic: 'autre' };
+    const antecMap: Record<string, string> = { diabetes: 'diabete', htn: 'hypertension', heart: 'cardiaque', cancer: 'cancer' };
+    const morphoMap: Record<string, string> = { athletic: 'athletique', rectilinear: 'rectiligne', pear: 'poire', apple: 'pomme' };
+    const feelingMap: Record<string, string> = { fatigue: 'fatigue', anxiety: 'anxiete', lack_of_mo: 'demotivation' };
+    const tabacMap: Record<string, string> = { never: 'jamais', former: 'ancien', occasional: 'occasionnel', regular: 'regulier' };
+    const alcoolMap: Record<string, string> = { never: 'jamais', occasional: 'occasionnel', regular: 'regulier', excessive: 'regulier' };
+    const fruitsMap: Record<string, string> = { rarely: 'rarement', '1-2': '1-2x', '3-5': '3-5x', daily: 'quotidien' };
+    const sucreMap: Record<string, string> = { rarely: 'rarement', occasional: 'occasionnellement', often: 'souvent' };
+    const selMap: Record<string, string> = { low: 'faible', moderate: 'modere', high: 'eleve' };
+    const actTypeMap: Record<string, string> = { walk: 'marche', moderate: 'sport_modere', intense: 'sport_intense', none: 'aucune' };
+    const suiviProMap: Record<string, any> = { regular: 'oui_regulierement', sometimes: 'parfois', no: 'non' };
+
+    return {
+        age: ageVal,
+        poids: wt,
+        taille: ht,
+        sexe,
+        maladie_perso: (answers?.current_health || []).filter((m: string) => m !== 'none').map((m: string) => maladieMap[m] || m),
+        antecedents: (answers?.family_history || []).filter((a: string) => a !== 'none').map((a: string) => antecMap[a] || a),
+        activite_jours: parseInt(answers?.activity?.days || '0'),
+        activite_type: actTypeMap[answers?.activity?.type] || 'marche',
+        temps_assis: answers?.activity?.sitting || '3-5h',
+        fruits: fruitsMap[answers?.diet?.fruits] || '3-5x',
+        sucre: sucreMap[answers?.diet?.junk] || 'occasionnellement',
+        sel: selMap[answers?.diet?.salt] || 'modere',
+        tabac: tabacMap[answers?.risks?.tobacco] || 'jamais',
+        alcool: alcoolMap[answers?.risks?.alcohol] || 'jamais',
+        sommeil_duree: answers?.sleep?.duration || '7-8h',
+        sommeil_qualite: qualityMap[answers?.sleep?.quality] || 'bonne',
+        stress: stressMap[answers?.wellbeing?.stress] || 'modere',
+        symptomes: (answers?.wellbeing?.feeling || []).filter((f: string) => f !== 'none').map((f: string) => feelingMap[f] || f),
+        consultation: checkMap[answers?.prevention?.last_check] || '1-3ans',
+        examens: (answers?.prevention?.exams || []).filter((e: string) => e !== 'none').map((e: string) => examMap[e] || e),
+        essoufflement: (answers?.heart_age?.breathing === 'smoke' || answers?.resistance === 'weak') ? 'difficile' : 'normal',
+        morphologie: morphoMap[answers?.heart_age?.avatar ?? answers?.avatar ?? 'rectilinear'] ?? 'rectiligne',
+        recuperation: (answers?.heart_age?.resistance === 'fit' || answers?.resistance === 'fit') ? 'facile' : 'difficile',
+        suivi_pro: suiviProMap[answers?.current_health_cond] || undefined,
+    };
+};
+
+const itemHeight = 60;
+const visibleItems = 3;
+const labelAreaHeight = 30;
+const yearsRange = (() => {
+    const cy = new Date().getFullYear();
+    const res: number[] = [];
+    for (let y = cy; y >= 1930; y--) res.push(y);
+    return res;
+})();
+const months = [
+    'Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin',
+    'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre',
+];
+
+function daysInMonth(year: number, monthIndex0: number) {
+    return new Date(year, monthIndex0 + 1, 0).getDate();
 }
+
+function calculateAge(d: number, m: number, y: number) {
+    const today = new Date();
+    let age = today.getFullYear() - y;
+    const mDiff = today.getMonth() + 1 - m;
+    if (mDiff < 0 || (mDiff === 0 && today.getDate() < d)) {
+        age--;
+    }
+    return age;
+}
+
+type WheelProps = {
+    data: string[];
+    selectedIndex: number;
+    onIndexChange: (index: number) => void;
+    width?: number;
+    label?: string;
+};
+
+const Wheel = React.memo(React.forwardRef<ScrollView, WheelProps>(({
+    data,
+    selectedIndex,
+    onIndexChange,
+    width = 80,
+    label
+}, ref) => {
+    const scrollY = useRef(new Animated.Value(selectedIndex * itemHeight)).current;
+    const isDraggingRef = useRef(false);
+    const internalRef = useRef<ScrollView>(null);
+    const scrollRef = (ref as React.RefObject<ScrollView>) || internalRef;
+
+    useEffect(() => {
+        if (!isDraggingRef.current) {
+            scrollRef.current?.scrollTo({ y: selectedIndex * itemHeight, animated: true });
+        }
+    }, [selectedIndex]);
+
+    return (
+        <View style={{ width, height: itemHeight * visibleItems + labelAreaHeight, alignItems: 'center' }}>
+            <View style={{ height: labelAreaHeight, justifyContent: 'center', alignItems: 'center' }}>
+                {!!label && <Text style={styles.proPickerLabel}>{label}</Text>}
+            </View>
+            <View style={{ height: itemHeight * visibleItems, width: '100%', position: 'relative' }}>
+                <View style={[styles.proPickerHighlight, { top: itemHeight, height: itemHeight }]} pointerEvents="none" />
+                <Animated.ScrollView
+                    ref={scrollRef}
+                    showsVerticalScrollIndicator={false}
+                    snapToInterval={itemHeight}
+                    scrollEventThrottle={16}
+                    onScrollBeginDrag={() => { isDraggingRef.current = true; }}
+                    onMomentumScrollEnd={(e) => {
+                        isDraggingRef.current = false;
+                        const y = e.nativeEvent.contentOffset.y;
+                        const idx = Math.round(y / itemHeight);
+                        onIndexChange(Math.max(0, Math.min(idx, data.length - 1)));
+                    }}
+                    onScroll={Animated.event(
+                        [{ nativeEvent: { contentOffset: { y: scrollY } } }],
+                        { useNativeDriver: true }
+                    )}
+                    nestedScrollEnabled={true}
+                    contentContainerStyle={{
+                        paddingVertical: itemHeight,
+                    }}
+                >
+                    {data.map((item, index) => {
+                        const inputRange = [
+                            (index - 2) * itemHeight,
+                            (index - 1) * itemHeight,
+                            index * itemHeight,
+                            (index + 1) * itemHeight,
+                            (index + 2) * itemHeight,
+                        ];
+
+                        const scale = scrollY.interpolate({
+                            inputRange,
+                            outputRange: [0.8, 0.9, 1.1, 0.9, 0.8],
+                            extrapolate: 'clamp',
+                        });
+
+                        const opacity = scrollY.interpolate({
+                            inputRange,
+                            outputRange: [0.3, 0.6, 1, 0.6, 0.3],
+                            extrapolate: 'clamp',
+                        });
+
+                        return (
+                            <Animated.View
+                                key={index}
+                                style={[
+                                    styles.proWheelItem,
+                                    {
+                                        opacity,
+                                        transform: [{ scale }],
+                                    },
+                                ]}
+                            >
+                                <Text style={styles.proWheelText}>{item}</Text>
+                            </Animated.View>
+                        );
+                    })}
+                </Animated.ScrollView>
+            </View>
+        </View>
+    );
+}));
+
 
 const STEPS = [
     {
         id: 'start',
         title: 'Score de Santé',
-        subtitle: 'Évaluez votre santé en moins de 2 minutes.',
+        subtitle: 'Évaluez votre santé en 60 secondes.',
         description: 'Vitalia calcule votre score basé sur vos habitudes et antécédents afin de vous proposer un parcours personnalisé.',
         buttonText: 'Commencer le test',
         icon: 'fitness',
@@ -63,6 +246,18 @@ const STEPS = [
                 { id: 'no', label: 'Non', value: 0 }
             ]
         }
+    },
+    {
+        id: 'identity',
+        title: 'Votre Identité',
+        questions: [
+            {
+                id: 'full_name',
+                question: 'Quel est votre nom et prénom ?',
+                type: 'text',
+                placeholder: 'Ex: Jean Dupont'
+            }
+        ]
     },
     {
         id: 'family_history',
@@ -298,8 +493,8 @@ const STEPS = [
                 question: 'Sexe',
                 type: 'single',
                 options: [
-                    { id: 'M', label: 'Masculin', value: 0 },
-                    { id: 'F', label: 'Féminin', value: 0 }
+                    { id: 'M', label: 'Homme', value: 0 },
+                    { id: 'F', label: 'Femme', value: 0 }
                 ]
             },
             {
@@ -310,7 +505,7 @@ const STEPS = [
             },
             {
                 id: 'avatar',
-                question: '2. choisissez l\'icône qui va le plus avec votre forme',
+                question: "2. choisissez l'icône qui va le plus avec votre forme",
                 type: 'single',
                 options: [
                     { id: 'athletic', label: 'Athlétique', value: 0, image: require('../../assets/characters/athletic.jpg') },
@@ -352,12 +547,39 @@ const STEPS = [
     }
 ];
 
-export const HealthScoreModal = ({ visible, onClose, onComplete, onNavigate }: HealthScoreModalProps) => {
+export interface HealthScoreModalProps {
+    visible: boolean;
+    onClose: () => void;
+    onComplete?: (data: { score: number; color: string; label: string; week?: any }) => void;
+    onNavigate?: (screen: string, params?: any) => void;
+    initialStep?: number;
+    initialView?: 'menu' | 'test' | 'summary' | 'recommendations' | 'evolution' | 'about';
+    autoStart?: boolean;
+    initialMissionId?: string | null;
+}
+
+export const HealthScoreModal = ({ 
+    visible, 
+    onClose, 
+    onComplete, 
+    onNavigate, 
+    initialStep = 0, 
+    initialView = 'menu', 
+    autoStart = false,
+    initialMissionId = null
+}: HealthScoreModalProps) => {
     const [currentStep, setCurrentStep] = useState(0);
     const [answers, setAnswers] = useState<any>({});
     const [score, setScore] = useState(0);
     const [isFinished, setIsFinished] = useState(false);
-    const [view, setView] = useState<'menu' | 'test' | 'summary' | 'recommendations' | 'evolution' | 'about'>('menu');
+    const [view, setView] = useState<'menu' | 'test' | 'summary' | 'recommendations' | 'evolution' | 'about' | 'analyzing'>(initialView || 'menu');
+    const [hasSeenRecs, setHasSeenRecs] = useState(false);
+    const analysisProgress = useRef(new Animated.Value(0)).current;
+    const [analysisText, setAnalysisText] = useState("Initialisation de l'analyse...");
+    
+    const [birthDay, setBirthDay] = useState(new Date().getDate());
+    const [birthMonth, setBirthMonth] = useState(new Date().getMonth() + 1);
+    const [birthYear, setBirthYear] = useState(new Date().getFullYear() - 30);
     const [history, setHistory] = useState<any[]>([]);
     const [activeRecommendations, setActiveRecommendations] = useState<any[]>([]);
     const [lastScoreDetails, setLastScoreDetails] = useState<any>(null);
@@ -365,14 +587,94 @@ export const HealthScoreModal = ({ visible, onClose, onComplete, onNavigate }: H
     const [profileSex, setProfileSex] = useState<string>("");
     const [profileWeight, setProfileWeight] = useState<number | null>(null);
     const [profileHeight, setProfileHeight] = useState<number | null>(null);
+    const [pedometerAvailable, setPedometerAvailable] = useState('checking');
+    const [didDismissDay3Interstitial, setDidDismissDay3Interstitial] = useState(false);
+    const [completedMissions, setCompletedMissions] = useState<string[]>([]);
+    const [recDay, setRecDay] = useState(0);
+    const [recTab, setRecTab] = useState<'risques' | 'missions' | 'dimensions'>('risques');
+
+    const [timerSeconds, setTimerSeconds] = useState(0);
+    const [isTimerVisible, setIsTimerVisible] = useState(false);
+    const [isTimerRunning, setIsTimerRunning] = useState(false);
+    const [timerMissionLabel, setTimerMissionLabel] = useState("");
+    const [currentSteps, setCurrentSteps] = useState(0);
+    const [showIdentity, setShowIdentity] = useState(false);
+
+    // ── Score V2 calculé en direct (même source que Recommandations) ──────────
+    const liveComputedScore = useMemo(() => {
+        try {
+            const p = buildProfileV2(answers, profileWeight, profileHeight, profileAge, profileSex);
+            const R = computeScore(p);
+            return R.score > 0 ? R.score : 0;
+        } catch {
+            return 0;
+        }
+    }, [answers, profileWeight, profileHeight, profileAge, profileSex]);
+
+    const handleMissionAction = async (missionId: string) => {
+        const isCompleted = completedMissions.includes(missionId);
+        let newCompleted;
+        if (isCompleted) {
+            newCompleted = completedMissions.filter(id => id !== missionId);
+        } else {
+            newCompleted = [...completedMissions, missionId];
+        }
+        setCompletedMissions(newCompleted);
+        await AsyncStorage.setItem('vitalia_v2_completed_missions', JSON.stringify(newCompleted));
+        if (Platform.OS !== 'web') Vibration.vibrate(50);
+    };
+
+    // Use effect to trigger mission action once data is ready
+    useEffect(() => {
+        if (visible && initialMissionId && view === 'recommendations' && lastScoreDetails) {
+            const week = lastScoreDetails?.v2_week;
+            if (week) {
+                const today = week[recDay];
+                const slots = today?.slot1 ? [today.slot1, today.slot2, today.slot3] : (Array.isArray(today) ? today : []);
+                const targetSlot = slots.find((s: any) => (s.mission?.id === initialMissionId) || (s.id === initialMissionId));
+                if (targetSlot) {
+                    handleMissionAction(initialMissionId);
+                }
+            }
+        }
+    }, [visible, initialMissionId, view, lastScoreDetails]);
+
+
+
+    const dayRef = useRef<ScrollView>(null);
+    const monthRef = useRef<ScrollView>(null);
+    const yearRef = useRef<ScrollView>(null);
+    const maxDay = daysInMonth(birthYear, birthMonth - 1);
 
     const progressAnim = useRef(new Animated.Value(0)).current;
+    const lastVisible = useRef(visible);
+    useEffect(() => {
+        if (visible && !lastVisible.current) {
+            loadInitialData();
+            if (autoStart) {
+                setView('test');
+                setCurrentStep(initialStep);
+            } else if (initialView) {
+                setView(initialView);
+                setCurrentStep(initialStep);
+                if (initialMissionId) {
+                    setRecTab('missions');
+                }
+            } else {
+                setView('menu');
+            }
+        } else if (!visible && lastVisible.current) {
+            // Reset only when actually closing
+            setView('menu');
+            setCurrentStep(0);
+            setIsFinished(false);
+        }
+        lastVisible.current = visible;
+    }, [visible, autoStart, initialView, initialStep, initialMissionId]);
+    const recsFlashAnim = useRef(new Animated.Value(1)).current;
     const scrollRef = useRef<ScrollView>(null);
 
     useEffect(() => {
-        if (visible) {
-            loadInitialData();
-        }
     }, [visible]);
 
     useEffect(() => {
@@ -383,6 +685,121 @@ export const HealthScoreModal = ({ visible, onClose, onComplete, onNavigate }: H
             useNativeDriver: false
         }).start();
     }, [currentStep]);
+
+    useEffect(() => {
+        const shouldFlash = (view === 'menu' && activeRecommendations.length > 0 && !hasSeenRecs) || 
+                           (view === 'recommendations' && !hasSeenRecs);
+        
+        if (shouldFlash) {
+            const animation = Animated.loop(
+                Animated.sequence([
+                    Animated.timing(recsFlashAnim, { toValue: 0.2, duration: 1000, useNativeDriver: false }),
+                    Animated.timing(recsFlashAnim, { toValue: 1, duration: 1000, useNativeDriver: false }),
+                ])
+            );
+            animation.start();
+            return () => {
+                animation.stop();
+                recsFlashAnim.setValue(1);
+            };
+        } else {
+            recsFlashAnim.setValue(1);
+        }
+    }, [view, activeRecommendations, hasSeenRecs]);
+
+    // Timer Countdown Effect
+    useEffect(() => {
+        let interval: any;
+        if (isTimerRunning && timerSeconds > 0) {
+            interval = setInterval(() => {
+                setTimerSeconds(s => s - 1);
+            }, 1000);
+        } else if (timerSeconds === 0 && isTimerRunning) {
+            setIsTimerRunning(false);
+            if (Platform.OS !== 'web') {
+                Vibration.vibrate([0, 500, 200, 500]);
+            }
+            Alert.alert("Bravo !", `Votre mission "${timerMissionLabel}" est terminée !`);
+        }
+        return () => clearInterval(interval);
+    }, [isTimerRunning, timerSeconds, timerMissionLabel]);
+
+    // Persistence Effect for Completed Missions
+    useEffect(() => {
+        const loadCompleted = async () => {
+            try {
+                const stored = await AsyncStorage.getItem('vitalia_v2_completed_missions');
+                if (stored) setCompletedMissions(JSON.parse(stored));
+            } catch (e) { console.error('Failed to load completed missions', e); }
+        };
+        if (visible) loadCompleted();
+    }, [visible]);
+
+    useEffect(() => {
+        const saveCompleted = async () => {
+            try {
+                await AsyncStorage.setItem('vitalia_v2_completed_missions', JSON.stringify(completedMissions));
+            } catch (e) { console.error('Failed to save completed missions', e); }
+        };
+        if (completedMissions.length > 0) saveCompleted();
+    }, [completedMissions]);
+
+    // Pedometer Logic
+    useEffect(() => {
+        let subscription: any;
+        const getTodayKey = () => `vitalia_steps_${new Date().toLocaleDateString('sv')}`;
+
+        const initPedometer = async () => {
+            try {
+                const { status } = await Pedometer.requestPermissionsAsync();
+                if (status !== 'granted') {
+                    setPedometerAvailable('denied');
+                    return;
+                }
+
+                const isAvail = await Pedometer.isAvailableAsync();
+                setPedometerAvailable(String(isAvail));
+
+                const todayKey = getTodayKey();
+                const stored = await AsyncStorage.getItem(todayKey);
+                setCurrentSteps(stored ? parseInt(stored) : 0);
+
+                if (isAvail) {
+                    let lastSeenSessionSteps = 0;
+                    subscription = Pedometer.watchStepCount(result => {
+                        const delta = result.steps - lastSeenSessionSteps;
+                        lastSeenSessionSteps = result.steps;
+                        
+                        setCurrentSteps(prev => {
+                            const next = prev + delta;
+                            const currentKey = getTodayKey();
+                            AsyncStorage.setItem(currentKey, String(next));
+                            return next;
+                        });
+                    });
+                }
+            } catch (e) {
+                console.error('Pedometer error:', e);
+                setPedometerAvailable('error');
+            }
+        };
+
+        if (visible) {
+            initPedometer();
+        }
+
+        return () => {
+            if (subscription) subscription.remove();
+        };
+    }, [visible]);
+
+    // Auto-complete mission if steps goal reached
+    useEffect(() => {
+        if (currentSteps >= 5000 && !completedMissions.includes('ACT-08')) {
+            setCompletedMissions(prev => [...prev, 'ACT-08']);
+            if (Platform.OS !== 'web') Vibration.vibrate([0, 500, 100, 500]);
+        }
+    }, [currentSteps]);
 
     const handleShare = async () => {
         Alert.alert(
@@ -450,6 +867,126 @@ export const HealthScoreModal = ({ visible, onClose, onComplete, onNavigate }: H
         }
     };
 
+    const getRiskFactors = (S1: number, S2: number, S3: number, S4: number) => {
+        const factors = [];
+        if (S1 < 0.6) factors.push('Mode de vie à améliorer');
+        if (S2 < 0.6) factors.push('Risques médicaux identifiés');
+        if (S3 < 0.6) factors.push('Niveau de stress élevé');
+        if (S4 < 0.6) factors.push('Suivi préventif insuffisant');
+        return factors;
+    };
+
+    const getRecommendations = (score: number, factors: string[], subScores: any, heartAge?: number, civilAge?: number) => {
+        let recs = [];
+        const { S1, S2, S3, S4 } = subScores;
+        
+        // Robust gender detection
+        const rawGender = (answers.heart_age?.sex || profileSex || "").toString().toUpperCase();
+        const isMale = rawGender === 'M' || rawGender === 'MASCULIN' || rawGender === 'HOMME';
+        const isFemale = rawGender === 'F' || rawGender === 'FEMININ' || rawGender === 'FEMME';
+        
+        // Robust age detection
+        const rawAge = civilAge || (typeof profileAge === 'number' ? profileAge : parseInt(profileAge)) || 0;
+        const age = Number(rawAge);
+
+        // --- 1. Risk Factor Detection ---
+        const weight = parseFloat(answers.biometry?.weight) || profileWeight;
+        const height = parseFloat(answers.biometry?.height) || profileHeight;
+        const bmi = (weight && height) ? weight / ((height / 100) * (height / 100)) : 0;
+        
+        const isObese = bmi >= 30;
+        const isSedentary = answers.activity?.days === '0' || answers.activity?.days === '1-2';
+        const isStressed = S3 < 0.6;
+        const usesTobacco = answers.risks?.tobacco && answers.risks?.tobacco !== 'never';
+        const usesAlcohol = answers.risks?.alcohol && answers.risks?.alcohol !== 'never' && answers.risks?.alcohol !== 'occasional';
+        const hasFamilyDiabetes = answers.family_history?.includes('diabetes');
+        const hasFamilyHTN = answers.family_history?.includes('htn');
+        const poorDiet = answers.diet?.junk === 'often' || answers.diet?.fruits === 'rarely';
+        const highSalt = answers.diet?.salt === 'high';
+        const poorSleep = answers.sleep?.quality === 'bad' || answers.sleep?.duration === '<5h';
+
+        // --- 2. Mandatory Journeys based on Profiles ---
+        
+        // A. DIABETES PATH (DiabetePrevention)
+        // Factors: Surpoids, Alimentation (sucre/fibres), Sédentarité, Antécédents, Âge > 40, Stress, Sommeil, Tabac
+        const diabetesRiskScore = 
+            (isObese ? 1 : 0) + 
+            (poorDiet ? 1 : 0) + 
+            (isSedentary ? 1 : 0) + 
+            (hasFamilyDiabetes ? 1 : 0) + 
+            (age > 40 ? 1 : 0) +
+            (isStressed ? 1 : 0) +
+            (poorSleep ? 1 : 0) +
+            (usesTobacco ? 1 : 0);
+
+        if (diabetesRiskScore >= 2) {
+            recs.push({ 
+                id: 'diabete_path', 
+                title: 'Parcours Diabète', 
+                desc: 'Facteurs : IMC, Alimentation, Sédentarité, Antécédents, Âge > 40, Stress, Sommeil, Tabac.', 
+                icon: 'water', 
+                color: '#039790',
+                route: 'DiabetePrevention'
+            });
+        }
+
+        // B. HTA PATH (HTAPrevention)
+        // Factors: Sel, Surpoids, Sédentarité, Stress, Alcool/Tabac, Âge > 45, Génétique
+        const htaRiskScore = 
+            (highSalt ? 1 : 0) + 
+            (isObese ? 1 : 0) + 
+            (isSedentary ? 1 : 0) + 
+            (isStressed ? 1 : 0) + 
+            (usesAlcohol || usesTobacco ? 1 : 0) + 
+            (age > 45 ? 1 : 0) +
+            (hasFamilyHTN ? 1 : 0);
+
+        if (htaRiskScore >= 2) {
+            recs.push({ 
+                id: 'hta_path', 
+                title: 'Bouclier Santé : HTA', 
+                desc: 'Facteurs : Sel, IMC, Sédentarité, Stress, Alcool/Tabac, Âge > 45, Génétique.', 
+                icon: 'heart', 
+                color: '#EF4444',
+                route: 'HTAPrevention'
+            });
+        }
+
+        // C. Prostate / Breast Cancer
+        if (isMale && age >= 40) {
+            recs.push({ id: 'prostate', title: 'Parcours Prostate', desc: 'Dépistage et suivi préventif pour la santé de la prostate.', icon: 'male', color: '#0369A1', route: 'ProstatePrevention' });
+        } else if (isFemale) {
+            recs.push({ id: 'breast_cancer', title: 'Cancer du Sein', desc: 'Suivi et prévention pour le dépistage précoce du cancer du sein.', icon: 'woman', color: '#DB2777', route: 'CancerPrevention' });
+        }
+
+        // --- 3. Fillers & specific actions if needed ---
+        if (isObese && !recs.find(r => r.id === 'diabete_path' || r.id === 'hta_path')) {
+            recs.push({ id: 'imc', title: 'Gestion du poids', desc: 'Objectif : -5% de poids en 3 mois via une nutrition adaptée.', icon: 'scale', color: '#F59E0B' });
+        }
+
+        if (isStressed && !recs.find(r => r.id === 'diabete_path' || r.id === 'hta_path')) {
+            recs.push({ id: 'mental', title: 'Gestion du stress', desc: 'Pratiquez 5 min de respiration par jour.', icon: 'brain', color: '#EC4899' });
+        }
+
+        const fillers = [
+            ...(isObese ? [{ id: 'activity_home', title: 'Objectif Sport', desc: '15 min de marche après le repas réduit votre glycémie. 30 min de sport chaque 2 jours réduit les maladies cardiovasculaires.', icon: 'fitness', color: '#039790', isInformational: true }] : []),
+            { id: 'prevention_tips', title: 'Bouclier Santé', desc: 'Découvrez tous nos conseils et parcours de prévention personnalisés.', icon: 'shield-checkmark', color: '#6366F1', route: 'PreventionHome' },
+            { id: 'sleep_hygiene', title: 'Sommeil Vital', desc: 'Optimisez vos nuits pour une meilleure récupération physique et mentale.', icon: 'moon', color: '#8B5CF6' },
+            { id: 'hydration_vital', title: 'Hydratation', desc: 'Buvez au moins 1.5L d’eau par jour pour maintenir vos fonctions vitales.', icon: 'water-outline', color: '#3B82F6' },
+            { id: 'nutrition_tips', title: 'Équilibre Assiette', desc: 'Privilégiez les fibres et réduisez les produits ultra-transformés.', icon: 'restaurant-outline', color: '#10B981' }
+        ];
+
+        let finalRecs = [...recs];
+        for (const filler of fillers) {
+            if (finalRecs.length >= 4) break;
+            if (!finalRecs.find(r => r.id === filler.id)) {
+                finalRecs.push(filler);
+            }
+        }
+
+        return finalRecs.slice(0, 4);
+    };
+
     const loadInitialData = async () => {
         try {
             console.log('🔄 Loading Health Score Initial Data...');
@@ -463,9 +1000,44 @@ export const HealthScoreModal = ({ visible, onClose, onComplete, onNavigate }: H
             }
 
             setHistory(hist);
-            if (hist.length > 0) {
+            
+            // Clean slate for new registrations or if explicitly requested
+            if (autoStart || hist.length === 0) {
+                console.log('✨ Fresh start: cleaning health data');
+                setScore(0);
+                setLastScoreDetails(null);
+                setActiveRecommendations([]);
+                
+                // Reset birth info to default (30 years ago)
+                const d = new Date();
+                setBirthDay(1);
+                setBirthMonth(1);
+                setBirthYear(d.getFullYear() - 30);
+                setShowIdentity(true);
+                
+                // Reset answers but keep profile basics if available (age/sex)
+                setAnswers((prev: any) => ({
+                    heart_age: {
+                        civil: prev?.heart_age?.civil || "",
+                        sex: prev?.heart_age?.sex || ""
+                    },
+                    biometry: {
+                        weight: "",
+                        height: ""
+                    }
+                }));
+
+                if (autoStart) {
+                    setView('test');
+                    setCurrentStep(1); // Skip the "start" screen
+                }
+            } else if (hist.length > 0) {
                 setLastScoreDetails(hist[0]);
-                setScore(hist[0].score_global);
+                // Prioritise AsyncStorage V2 score (written by calculateScore)
+                // as it is always the freshest computed value
+                const asyncV2 = await AsyncStorage.getItem('health_score');
+                const v2Score = asyncV2 ? parseInt(asyncV2) : hist[0].score_global;
+                setScore(v2Score > 0 ? v2Score : hist[0].score_global);
                 setActiveRecommendations(getRecommendations(
                     hist[0].score_global, 
                     hist[0].facteurs_faibles || [],
@@ -479,7 +1051,19 @@ export const HealthScoreModal = ({ visible, onClose, onComplete, onNavigate }: H
                     parseInt(hist[0].answers?.heart_age?.civil) || 0
                 ));
             } else {
-                setScore(0);
+                // Fallback: AsyncStorage V2 score first (most reliable),
+                // then dossier_medical.health_score, then 0
+                const asyncV2 = await AsyncStorage.getItem('health_score');
+                if (asyncV2 && parseInt(asyncV2) > 0) {
+                    setScore(parseInt(asyncV2));
+                } else {
+                    const profile = await getPatientProfile();
+                    if (profile && profile.healthScore > 0) {
+                        setScore(profile.healthScore);
+                    } else {
+                        setScore(0);
+                    }
+                }
                 setLastScoreDetails(null);
                 setActiveRecommendations([]);
             }
@@ -498,6 +1082,17 @@ export const HealthScoreModal = ({ visible, onClose, onComplete, onNavigate }: H
                 setProfileWeight(weightVal);
                 setProfileHeight(heightVal);
 
+                if (profile.date_de_naissance) {
+                    try {
+                        const dob = new Date(profile.date_de_naissance);
+                        if (!isNaN(dob.getTime())) {
+                            setBirthDay(dob.getDate());
+                            setBirthMonth(dob.getMonth() + 1);
+                            setBirthYear(dob.getFullYear());
+                        }
+                    } catch (e) { console.warn('Date parsing failed', e); }
+                }
+
                 setAnswers((prev: any) => ({
                     ...prev,
                     heart_age: {
@@ -512,7 +1107,16 @@ export const HealthScoreModal = ({ visible, onClose, onComplete, onNavigate }: H
                 }));
             }
 
-            setView('menu');
+            // Load Day 3 check-in status
+            const dismissed = await AsyncStorage.getItem('vitalia_day3_checkin_handled');
+            if (dismissed === 'true') setDidDismissDay3Interstitial(true);
+
+            if (initialView) {
+                setView(initialView);
+                if (initialStep !== undefined) setCurrentStep(initialStep);
+            } else {
+                setView('menu');
+            }
         } catch (error) {
             console.error('❌ [HealthScore] loadInitialData failed:', error);
             setView('menu');
@@ -522,6 +1126,9 @@ export const HealthScoreModal = ({ visible, onClose, onComplete, onNavigate }: H
     const resetForm = () => {
         setIsFinished(false);
         setCurrentStep(0);
+        setBirthYear(new Date().getFullYear() - 30);
+        setBirthMonth(1);
+        setBirthDay(1);
         setAnswers({
             heart_age: { 
                 civil: profileAge || "",
@@ -543,13 +1150,13 @@ export const HealthScoreModal = ({ visible, onClose, onComplete, onNavigate }: H
                     const current = next[stepId][subId] || [];
                     const step = STEPS.find(s => s.id === stepId);
                     const q = step?.questions?.find((q: any) => q.id === subId);
-                    const isExclusive = (q?.options?.find((o: any) => o.id === value) as any)?.exclusive;
+                    const isExclusive = ((q as any)?.options?.find((o: any) => o.id === value))?.exclusive;
                     
                     if (isExclusive) {
                         next[stepId][subId] = [value];
                     } else {
                         const filtered = current.filter((i: any) => {
-                            const opt = q?.options?.find((o: any) => o.id === i) as any;
+                            const opt = (q as any)?.options?.find((o: any) => o.id === i);
                             return !opt?.exclusive;
                         });
                         next[stepId][subId] = filtered.includes(value)
@@ -558,18 +1165,24 @@ export const HealthScoreModal = ({ visible, onClose, onComplete, onNavigate }: H
                     }
                 } else {
                     next[stepId][subId] = value;
+                    // Immediate gender sync
+                    if (stepId === 'heart_age' && subId === 'sex') {
+                        const gender = value === 'M' ? 'Homme' : (value === 'F' ? 'Femme' : value);
+                        updateMedicalProfile('sexe', gender);
+                        console.log('⚡ [HealthScore] Immediate gender sync:', gender);
+                    }
                 }
             } else {
                 if (multi) {
                     const current = next[stepId] || [];
                     const step = STEPS.find(s => s.id === stepId);
-                    const isExclusive = (step?.options?.find((o: any) => o.id === value) as any)?.exclusive;
+                    const isExclusive = ((step as any)?.options?.find((o: any) => o.id === value))?.exclusive;
                     
                     if (isExclusive) {
                         next[stepId] = [value];
                     } else {
                         const filtered = current.filter((i: any) => {
-                            const opt = step?.options?.find((o: any) => o.id === i) as any;
+                            const opt = (step as any)?.options?.find((o: any) => o.id === i);
                             return !opt?.exclusive;
                         });
                         next[stepId] = filtered.includes(value)
@@ -583,221 +1196,87 @@ export const HealthScoreModal = ({ visible, onClose, onComplete, onNavigate }: H
             return next;
         });
     };
+    
+    const syncDataToProfile = async () => {
+        try {
+            // 1. Identity
+            const fullName = answers.identity?.full_name || "";
+            if (fullName.trim()) {
+                const names = fullName.trim().split(/\s+/);
+                const prenom = names[0];
+                const nom = names.slice(1).join(' ') || prenom;
+                await updateMedicalProfile('prenom', prenom);
+                await updateMedicalProfile('nom', nom);
+            }
 
-    const calculateScore = () => {
-        const heartAnswers = answers.heart_age || {};
-        const civilAge = parseInt(heartAnswers.civil) || 0;
-        let heartAgePoints = 0;
+            // 2. Sex
+            const sexe = answers.heart_age?.sex;
+            if (sexe) await updateMedicalProfile('sexe', sexe === 'M' ? 'Homme' : (sexe === 'F' ? 'Femme' : sexe));
 
-        // --- Heart Age Algorithm (Self-contained) ---
-        const heartStep = STEPS.find(s => s.id === 'heart_age');
-        ['avatar', 'breathing', 'heritage', 'resistance'].forEach(qId => {
-            const ans = heartAnswers[qId];
-            const q = heartStep?.questions?.find((q: any) => q.id === qId) as any;
-            const opt = q?.options?.find((o: any) => o.id === ans);
-            if (opt) heartAgePoints += opt.value || 0;
-        });
+            // 3. Birth Date & Age
+            const dob = `${birthYear}-${String(birthMonth).padStart(2, '0')}-${String(birthDay).padStart(2, '0')}`;
+            const age = calculateAge(birthDay, birthMonth, birthYear);
+            await updateMedicalProfile('date_de_naissance', dob);
+            await updateMedicalProfile('age', age);
 
-        const dietAns = answers.diet?.fruits;
-        if (dietAns === 'daily') heartAgePoints -= 1;
-        else if (dietAns === 'rarely') heartAgePoints += 2;
+            // 4. Biometry (Height & Weight)
+            const weight = parseFloat(answers.biometry?.weight);
+            const height = parseFloat(answers.biometry?.height);
+            if (!isNaN(weight) && weight > 0) await updateMedicalProfile('poids', weight);
+            if (!isNaN(height) && height > 0) await updateMedicalProfile('taille', height);
 
-        const sportAns = answers.activity?.days;
-        if (sportAns === '5+') heartAgePoints -= 2;
-        else if (sportAns === 'none' || sportAns === '0') heartAgePoints += 3;
-
-        const rawHeartAge = civilAge + heartAgePoints;
-        const finalHeartAge = Math.max(civilAge - 5, Math.min(civilAge + 20, rawHeartAge));
-
-        // --- Global Health Score Algorithm v2 ---
-        
-        // S1: Mode de Vie (40%)
-        let A = 0; // Activité
-        const days = answers.activity?.days;
-        if (days === '5+') A = 1;
-        else if (days === '3-4') A = 0.7;
-        else if (days === '1-2') A = 0.4;
-        else A = 0;
-
-        let N = 0.5; // Nutrition (default neutral)
-        const fruits = answers.diet?.fruits;
-        if (fruits === 'daily') N = 1;
-        else if (fruits === 'rarely') N = 0;
-
-        let imcVal = 1; // IMC (default normal)
-        const weight = parseFloat(answers.biometry?.weight);
-        const height = parseFloat(answers.biometry?.height);
-        if (weight > 0 && height > 0) {
-            const bmi = weight / ((height / 100) * (height / 100));
-            if (bmi < 18.5) imcVal = 0.6;
-            else if (bmi >= 18.5 && bmi < 25) imcVal = 1;
-            else if (bmi >= 25 && bmi < 30) imcVal = 0.6;
-            else imcVal = 0.2;
+            console.log('✅ [HealthScore] Data synced to patient profile');
+        } catch (e) {
+            console.error('❌ [HealthScore] Failed to sync data to profile:', e);
         }
+    };
 
-        let S = 0.8; // Sommeil (default good)
-        const sleepDur = answers.sleep?.duration;
-        if (sleepDur === '7-8h') S = 1;
-        else if (sleepDur === '5-6h') S = 0.4;
-        else if (sleepDur === '>8h') S = 0.8;
-        else if (sleepDur === '<5h') S = 0;
+    const calculateScore = async () => {
+        const p = buildProfileV2(answers, profileWeight, profileHeight, profileAge, profileSex);
 
-        const S1 = 0.40 * A + 0.30 * N + 0.20 * imcVal + 0.10 * S;
-
-        // S2: Risques (30%)
-        let P = 1; // Personal
-        const currentHealth = answers.current_health || [];
-        if (currentHealth.includes('none')) P = 1;
-        else if (currentHealth.length >= 2) P = 0;
-        else if (currentHealth.length === 1) {
-            const followed = answers.current_health_cond === 'regular';
-            P = followed ? 0.6 : 0.3;
-        }
-
-        let F = 1; // Family
-        const famHistory = answers.family_history || [];
-        if (famHistory.includes('none')) F = 1;
-        else if (famHistory.length >= 2) F = 0.2;
-        else F = 0.6;
-
-        const S2 = 0.67 * P + 0.33 * F;
-
-        // S3: Mental (15%)
-        let stressScore = 0.7; // default moderate
-        const stressAns = answers.wellbeing?.stress;
-        if (stressAns === 'low') stressScore = 1;
-        else if (stressAns === 'moderate') stressScore = 0.7;
-        else if (stressAns === 'high') stressScore = 0.3;
-        else if (stressAns === 'very_high') stressScore = 0;
-
-        const symptoms = (answers.wellbeing?.feeling || []).filter((s: string) => s !== 'none').length;
-        const S3 = Math.max(0, stressScore - (symptoms * 0.1));
-
-        // S4: Prévention (15%)
-        let C = 0; // Consultation
-        const lastCheck = answers.prevention?.last_check;
-        if (lastCheck === '<1y') C = 1;
-        else if (lastCheck === '1-3y') C = 0.6;
-        else if (lastCheck === '>3y') C = 0.3;
-        else C = 0;
-
-        let E = 0; // Exams
-        const exams = (answers.prevention?.exams || []).filter((e: string) => e !== 'none').length;
-        if (exams >= 2) E = 1;
-        else if (exams === 1) E = 0.6;
-        else E = 0;
-
-        const S4 = 0.5 * C + 0.5 * E;
-
-        const baseScore = Math.floor(100 * (0.4 * S1 + 0.3 * S2 + 0.15 * S3 + 0.15 * S4));
-
-        // --- Heart Age Influence Algorithm ---
-        // Formula: Impact = (Age_cardiaque - Age_reel) / Age_reel
-        // Final_Score = Base_Score - (Impact * 40)
-        
-        let finalScoreValue = baseScore;
-        if (civilAge > 0) {
-            const impact = (finalHeartAge - civilAge) / civilAge;
-            const adjustment = impact * 40;
-            finalScoreValue = Math.round(baseScore - adjustment);
-        }
-
-        // Clamp final score between 0 and 100
-        finalScoreValue = Math.max(0, Math.min(100, finalScoreValue));
-        const factors = getRiskFactors(S1, S2, S3, S4);
+        const R = computeScore(p);
+        const { week, pillarScores, signaux } = generateMissionMatrix(R, p);
 
         const details = {
-            score_global: finalScoreValue,
-            score_heart_age: finalHeartAge,
+            score_global: R.score,
+            score_heart_age: R.age_coeur,
             date_test: new Date().toISOString(),
-            facteurs_faibles: factors,
+            facteurs_faibles: R.modules.map(m => m.label),
             answers: answers,
-            s_mode_vie: Math.round(S1 * 100),
-            s_risques: Math.round(S2 * 100),
-            s_mental: Math.round(S3 * 100),
-            s_prevention: Math.round(S4 * 100)
+            s_mode_vie: Math.round(R.blocs.A.score * 100),
+            s_risques: Math.round(R.blocs.B.score * 100),
+            s_mental: Math.round(R.blocs.D.score * 100),
+            s_prevention: Math.round(R.blocs.E.score * 100),
+            v2_results: R,
+            v2_week: week,
+            v2_pillarScores: pillarScores,
+            v2_signaux: signaux
         };
 
-        saveHealthScoreHistory(details);
-
-        setScore(finalScoreValue);
-        setLastScoreDetails(details);
-        setActiveRecommendations(getRecommendations(finalScoreValue, factors, { S1, S2, S3, S4 }, finalHeartAge, civilAge));
-        setHistory(prev => [details, ...prev]);
-        onComplete?.(finalScoreValue);
-    };
-
-    const getRiskFactors = (S1: number, S2: number, S3: number, S4: number) => {
-        const factors = [];
-        if (S1 < 0.6) factors.push('Mode de vie à améliorer');
-        if (S2 < 0.6) factors.push('Risques médicaux identifiés');
-        if (S3 < 0.6) factors.push('Niveau de stress élevé');
-        if (S4 < 0.6) factors.push('Suivi préventif insuffisant');
-        return factors;
-    };
-
-    const getRecommendations = (score: number, factors: string[], subScores: any, heartAge?: number, civilAge?: number) => {
-        const recs = [];
-        const { S1, S2, S3, S4 } = subScores;
-
-        // Lifestyle Modules
-        if (parseFloat(answers.activity?.days) < 3 || answers.activity?.days === '0' || answers.activity?.days === '1-2') {
-            recs.push({ id: 'activity', title: 'Reprise du sport', desc: 'Commencez par 20 min de marche 3x/semaine.', icon: 'walk', color: '#039790' });
-        }
+        // Sauvegardes persistantes
+        await saveHealthScoreHistory(details);
+        await AsyncStorage.setItem('vitalia_v2_week', JSON.stringify(week));
+        await AsyncStorage.setItem('vitalia_v2_signaux', JSON.stringify(signaux));
+        await AsyncStorage.setItem('vitalia_v2_statut', R.statut);
+        await AsyncStorage.setItem('vitalia_v2_statut_color', R.statut_color);
+        await AsyncStorage.setItem('vitalia_v2_profile', JSON.stringify(p));
+        await AsyncStorage.setItem('vitalia_v2_results', JSON.stringify(R));
+        await AsyncStorage.setItem('health_score', String(R.score));
+        await AsyncStorage.setItem('health_score_color', R.statut_color);
+        await AsyncStorage.setItem('health_score_label', R.statut);
+        await AsyncStorage.setItem('vitalia_test_date', new Date().toISOString());
         
-        const weight = parseFloat(answers.biometry?.weight);
-        const height = parseFloat(answers.biometry?.height);
-        if (weight > 0 && height > 0) {
-            const bmi = weight / ((height / 100) * (height / 100));
-            if (bmi >= 25) {
-                recs.push({ id: 'imc', title: 'Gestion du poids', desc: 'Objectif : -5% de poids en 3 mois via une nutrition adaptée.', icon: 'scale', color: '#F59E0B' });
-            }
-        }
-
-        if (answers.risks?.tobacco === 'regular' || answers.risks?.tobacco === 'occasional') {
-            recs.push({ id: 'smoke', title: 'Sevrage tabagique', desc: 'Chaque jour sans tabac réduit votre risque d\'infarctus.', icon: 'no-smoking', color: '#EF4444' });
-        }
-
-        if (answers.risks?.alcohol === 'regular' || answers.risks?.alcohol === 'excessive') {
-            recs.push({ id: 'alcohol', title: 'Réduction alcool', desc: 'Fixez-vous 2 jours sans alcool par semaine.', icon: 'wine', color: '#8B5CF6' });
-        }
-
-        if (S3 < 0.6) {
-            recs.push({ id: 'mental', title: 'Gestion du stress', desc: 'Pratiquez 5 min de respiration par jour.', icon: 'brain', color: '#EC4899' });
-        }
-
-        if (S4 < 0.6) {
-            recs.push({ id: 'medical', title: 'Bilan de santé', desc: 'Prenez rendez-vous pour un check-up complet.', icon: 'medical', color: '#6366F1' });
-        }
-
-        if (heartAge && civilAge && heartAge > civilAge) {
-            const diff = heartAge - civilAge;
-            // Ensure sport is recommended if heart is older
-            if (!recs.find(r => r.id === 'activity')) {
-                recs.unshift({ 
-                    id: 'activity_heart', 
-                    title: 'Sport & Cœur', 
-                    desc: `Votre cœur a ${diff} ans de plus que vous. Pratiquez une activité physique régulière.`, 
-                    icon: 'walk', 
-                    color: '#039790' 
-                });
-            }
-            // Add HTA followup
-            recs.push({ 
-                id: 'hta_followup', 
-                title: 'Suivi parcours HTA', 
-                desc: 'Consultez le parcours Hypertension Artérielle dans le module Bouclier Santé.', 
-                icon: 'shield-checkmark', 
-                color: '#EF4444',
-                route: 'HTAPrevention'
-            });
-        }
-
-        if (recs.length === 0 && score > 80) {
-            recs.push({ id: 'keepup', title: 'Continuez ainsi !', desc: 'Activez la prévention pour rester en excellente santé.', icon: 'checkmark-circle', color: '#10B981' });
-        }
-
-        return recs;
+        setScore(R.score);
+        setLastScoreDetails(details);
+        setHistory(prev => [details, ...prev]);
+        setHasSeenRecs(false);
+        syncDataToProfile();
+        onComplete?.({
+            score: R.score,
+            color: R.statut_color,
+            label: R.statut,
+            week: week
+        });
     };
 
     const isStepValid = () => {
@@ -837,20 +1316,66 @@ export const HealthScoreModal = ({ visible, onClose, onComplete, onNavigate }: H
 
     const nextStep = () => {
         if (!isStepValid()) return;
-        if (currentStep < STEPS.length - 1) {
-            setCurrentStep(prev => prev + 1);
+        let nextIdx = currentStep + 1;
+        
+        // Skip identity step if not needed
+        if (nextIdx === 2 && !showIdentity) {
+            nextIdx = 3;
+        }
+
+        if (nextIdx < STEPS.length) {
+            setCurrentStep(nextIdx);
             scrollRef.current?.scrollTo({ x: 0, y: 0, animated: false });
         } else {
             calculateScore();
-            setIsFinished(true);
-            setView('summary');
-            scrollRef.current?.scrollTo({ x: 0, y: 0, animated: false });
+            startAnalyzingSequence();
         }
     };
 
+    const startAnalyzingSequence = () => {
+        setView('analyzing');
+        analysisProgress.setValue(0);
+        
+        Animated.timing(analysisProgress, {
+            toValue: 100,
+            duration: 5000,
+            useNativeDriver: false
+        }).start();
+
+        const texts = [
+            "Analyse de ton sommeil...",
+            "Évaluation de ton niveau de stress...",
+            "Calcul de ton âge cardiaque...",
+            "Vérification des facteurs de risque...",
+            "Génération de ton score Vitalia..."
+        ];
+
+        let i = 0;
+        const interval = setInterval(() => {
+            i++;
+            if (i < texts.length) {
+                setAnalysisText(texts[i]);
+            }
+        }, 1000);
+
+        setTimeout(() => {
+            clearInterval(interval);
+            setIsFinished(true);
+            setView('menu');
+            scrollRef.current?.scrollTo({ x: 0, y: 0, animated: false });
+        }, 5000);
+    };
+
     const prevStep = () => {
-        if (currentStep > 0) {
-            setCurrentStep(prev => prev - 1);
+        let prevIdx = currentStep - 1;
+        
+        // Skip identity step if not needed
+        if (prevIdx === 2 && !showIdentity) {
+            prevIdx = 1;
+        }
+
+        if (prevIdx >= 0) {
+            setCurrentStep(prevIdx);
             scrollRef.current?.scrollTo({ x: 0, y: 0, animated: false });
         }
     };
@@ -899,7 +1424,12 @@ export const HealthScoreModal = ({ visible, onClose, onComplete, onNavigate }: H
         }
 
         return (
-            <ScrollView ref={scrollRef} showsVerticalScrollIndicator={false} style={styles.stepScroll}>
+            <ScrollView 
+                ref={scrollRef} 
+                showsVerticalScrollIndicator={false} 
+                style={styles.stepScroll}
+                keyboardShouldPersistTaps="handled"
+            >
                 <View style={styles.stepHeaderIntro}>
                     <View style={styles.stepHeaderIcon}>
                         <LinearGradient colors={[step.color || '#039790', (step.color || '#039790') + 'CC']} style={styles.stepIconGradient}>
@@ -927,7 +1457,7 @@ export const HealthScoreModal = ({ visible, onClose, onComplete, onNavigate }: H
                                         />
                                         <Text style={styles.discreteText}>
                                             Sexe : <Text style={{ fontWeight: '800', color: '#0F172A' }}>
-                                                {answers[step.id]?.[qBlock.id] === 'F' ? 'Féminin' : 'Masculin'}
+                                                {answers[step.id]?.[qBlock.id] === 'F' ? 'Femme' : 'Homme'}
                                             </Text>
                                         </Text>
                                     </View>
@@ -942,12 +1472,60 @@ export const HealthScoreModal = ({ visible, onClose, onComplete, onNavigate }: H
                                         <Ionicons name="swap-horizontal" size={14} color="#039790" />
                                     </TouchableOpacity>
                                 </View>
-                            ) : qBlock.type === 'numeric' ? (
+                            ) : qBlock.id === 'civil' ? (
+                                <View style={styles.datePickerContainer}>
+                                    <View style={styles.ageBadge}>
+                                        <Text style={styles.ageBadgeText}>
+                                            {calculateAge(birthDay, birthMonth, birthYear)} ans
+                                        </Text>
+                                    </View>
+                                    <View style={styles.proPickerGlass}>
+                                        <Wheel
+                                            ref={dayRef}
+                                            data={Array.from({ length: maxDay }, (_, i) => (i + 1).toString().padStart(2, '0'))}
+                                            selectedIndex={Math.min(birthDay, maxDay) - 1}
+                                            onIndexChange={(idx) => {
+                                                const d = idx + 1;
+                                                setBirthDay(d);
+                                                handleAnswer(step.id, calculateAge(d, birthMonth, birthYear).toString(), false, qBlock.id);
+                                            }}
+                                            width={60}
+                                            label="Jour"
+                                        />
+                                        <View style={styles.proPickerDivider} />
+                                        <Wheel
+                                            ref={monthRef}
+                                            data={months.map(m => m.substring(0, 3).toUpperCase())}
+                                            selectedIndex={birthMonth - 1}
+                                            onIndexChange={(idx) => {
+                                                const m = idx + 1;
+                                                setBirthMonth(m);
+                                                handleAnswer(step.id, calculateAge(birthDay, m, birthYear).toString(), false, qBlock.id);
+                                            }}
+                                            width={85}
+                                            label="Mois"
+                                        />
+                                        <View style={styles.proPickerDivider} />
+                                        <Wheel
+                                            ref={yearRef}
+                                            data={yearsRange.map(String)}
+                                            selectedIndex={yearsRange.indexOf(birthYear)}
+                                            onIndexChange={(idx) => {
+                                                const y = yearsRange[idx];
+                                                setBirthYear(y);
+                                                handleAnswer(step.id, calculateAge(birthDay, birthMonth, y).toString(), false, qBlock.id);
+                                            }}
+                                            width={75}
+                                            label="Année"
+                                        />
+                                    </View>
+                                </View>
+                            ) : qBlock.type === 'numeric' || qBlock.type === 'text' ? (
                                 <View style={styles.numericInputContainer}>
                                     <TextInput
                                         style={styles.numericInput}
                                         placeholder={qBlock.placeholder}
-                                        keyboardType="numeric"
+                                        keyboardType={qBlock.type === 'numeric' ? "numeric" : "default"}
                                         value={answers[step.id]?.[qBlock.id] || ''}
                                         onChangeText={(val) => handleAnswer(step.id, val, false, qBlock.id)}
                                     />
@@ -986,7 +1564,7 @@ export const HealthScoreModal = ({ visible, onClose, onComplete, onNavigate }: H
                                 </View>
                             )}
 
-                            {qBlock.type !== 'numeric' && qBlock.id !== 'sex' && (
+                            {qBlock.type !== 'numeric' && qBlock.type !== 'text' && qBlock.id !== 'sex' && (
                                 <View style={styles.optionsGrid}>
                                     {qBlock.options.map((opt: any) => (
                                         renderOption(
@@ -1046,44 +1624,6 @@ export const HealthScoreModal = ({ visible, onClose, onComplete, onNavigate }: H
         return (
             <ScrollView showsVerticalScrollIndicator={false} style={styles.menuContainer}>
                 <View style={styles.resultContent}>
-                    <View style={styles.scoreCircleContainer}>
-                        <View style={[styles.scoreOuterRing, { borderColor: color + '20' }]} />
-                        <LinearGradient colors={[color, color + 'CC']} style={styles.scoreCircle}>
-                            <Text style={styles.scoreValue}>{s}</Text>
-                            <Text style={[styles.scoreLabel, { color: 'rgba(255,255,255,0.9)' }]}>{label}</Text>
-                            <Text style={styles.scoreTotal}>SUR 100</Text>
-                        </LinearGradient>
-                    </View>
-
-                    {lastScoreDetails.score_heart_age > 0 && (
-                        <View style={[styles.heartAgeCard, { marginTop: 20 }]}>
-                            <View style={styles.heartAgeHeader}>
-                                <View style={styles.heartAgeIconBox}>
-                                    <Ionicons name="heart" size={24} color="#E11D48" />
-                                </View>
-                                <View style={styles.heartAgeTextContent}>
-                                    <Text style={styles.heartAgeTitle}>Âge Cardiaque</Text>
-                                    <Text style={styles.heartAgeValue}>{lastScoreDetails.score_heart_age} ans</Text>
-                                </View>
-                            </View>
-                            <View style={styles.heartAgeVerdictContainer}>
-                                {(() => {
-                                    const civil = parseInt(lastScoreDetails.answers?.heart_age?.civil) || 0;
-                                    const diff = lastScoreDetails.score_heart_age - civil;
-                                    const isYounger = diff < 0;
-                                    return (
-                                        <Text style={styles.heartAgeVerdict}>
-                                            {isYounger
-                                                ? "Votre cœur est plus jeune que votre âge civil ! Continuez ainsi."
-                                                : diff === 0 
-                                                    ? "Votre cœur a exactement votre âge."
-                                                    : `Votre cœur a ${diff} an${diff > 1 ? 's' : ''} de plus que vous et agit sur votre score de santé globale.`}
-                                        </Text>
-                                    );
-                                })()}
-                            </View>
-                        </View>
-                    )}
 
                     <View style={{ width: '100%', marginTop: 30 }}>
                         <Text style={styles.evolutionTitle}>Facteurs de risque identifiés</Text>
@@ -1147,11 +1687,12 @@ export const HealthScoreModal = ({ visible, onClose, onComplete, onNavigate }: H
         );
     };
 
-    const renderMenu = () => (
-        <View style={styles.menuContainer}>
+    const renderMenu = () => {
+        return (
+        <ScrollView style={styles.menuContainer} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 20 }}>
             <View style={styles.menuHeader}>
-                <View style={[styles.menuScoreCircle, { borderColor: score > 70 ? '#10B981' : '#F59E0B' }]}>
-                    <Text style={styles.menuScoreValue}>{score || '--'}</Text>
+                <View style={[styles.menuScoreCircle, { borderColor: (lastScoreDetails?.score_global || liveComputedScore || score) > 70 ? '#10B981' : '#F59E0B' }]}>
+                    <Text style={styles.menuScoreValue}>{lastScoreDetails?.score_global || liveComputedScore || score || '--'}</Text>
                     <Text style={styles.menuScoreLabel}>Score</Text>
                 </View>
                 <View style={styles.menuHeaderText}>
@@ -1218,102 +1759,509 @@ export const HealthScoreModal = ({ visible, onClose, onComplete, onNavigate }: H
                     </View>
                 );
             })()}
-
             <View style={styles.menuGrid}>
                 {[
                     { id: 'test', title: 'Nouveau Test', desc: 'Évaluez votre forme', icon: 'speedometer', color: '#6366F1' },
-                    { id: 'summary', title: 'Mes Résultats', desc: 'Détails du score', icon: 'analytics', color: '#10B981' },
-                    { id: 'recommendations', title: 'Recommandations', desc: 'Plan d’action', icon: 'bulb', color: '#F59E0B', badge: activeRecommendations.length > 0 },
+                    { id: 'summary', title: 'Profil', desc: 'Vos informations', icon: 'analytics', color: '#10B981' },
+                    { id: 'recommendations', title: 'Détails du score', desc: 'Analyse et conseils', icon: 'bulb', color: '#F59E0B', badge: activeRecommendations.length > 0 },
                     { id: 'evolution', title: 'Historiques', desc: 'Détails des tests', icon: 'trending-up', color: '#039790' }
-                ].map((item) => (
-                    <TouchableOpacity 
-                        key={item.id} 
-                        style={styles.menuItem}
-                        onPress={() => {
-                            if (item.id === 'test') { resetForm(); setView('test'); }
-                            else if (item.id === 'summary' && !lastScoreDetails) { resetForm(); setView('test'); }
-                            else setView(item.id as any);
-                        }}
-                    >
-                        <View style={[styles.menuItemIcon, { backgroundColor: item.color + '15' }]}>
-                            <Ionicons name={item.icon as any} size={24} color={item.color} />
-                        </View>
-                        <Text style={styles.menuItemTitle}>{item.id === 'test' && lastScoreDetails ? 'Refaire le test' : item.title}</Text>
-                        <Text style={styles.menuItemDesc}>{item.desc}</Text>
-                        {item.badge && <View style={styles.badge} />}
-                    </TouchableOpacity>
-                ))}
+                ].map((item) => {
+                    const isRec = item.id === 'recommendations';
+                    const flashStyle = {}; // Disabled flashing as per user request
+
+                    return (
+                        <TouchableOpacity 
+                            key={item.id} 
+                            activeOpacity={0.7}
+                            onPress={() => {
+                                if (item.id === 'test') { 
+                                    resetForm(); 
+                                    if (lastScoreDetails) {
+                                        setShowIdentity(false); // Refaire le test
+                                    } else {
+                                        setShowIdentity(true); // Nouveau test
+                                    }
+                                    setView('test'); 
+                                }
+                                else if (item.id === 'summary' && !lastScoreDetails) { 
+                                    resetForm(); 
+                                    setShowIdentity(true);
+                                    setView('test'); 
+                                }
+                                else {
+                                    if (item.id === 'recommendations') {
+                                        setHasSeenRecs(true);
+                                    }
+                                    setView(item.id as any);
+                                }
+                            }}
+                            style={{ width: '48%', marginBottom: 16 }}
+                        >
+                            <Animated.View style={[styles.menuItem, { width: '100%', marginBottom: 0 }, flashStyle]}>
+                                <View style={[styles.menuItemIcon, { backgroundColor: item.color + '15' }]}>
+                                    <Ionicons name={item.icon as any} size={24} color={item.color} />
+                                </View>
+                                <Text style={styles.menuItemTitle}>{item.id === 'test' && lastScoreDetails ? 'Refaire le test' : item.title}</Text>
+                                <Text style={styles.menuItemDesc}>{item.desc}</Text>
+                                {item.badge && <View style={styles.badge} />}
+                            </Animated.View>
+                        </TouchableOpacity>
+                    );
+                })}
             </View>
 
             <TouchableOpacity style={styles.closeMenuBtn} onPress={onClose}>
-                <Text style={styles.closeMenuBtnText}>Fermer</Text>
+                <Text style={styles.closeMenuBtnText}>Fermer le menu</Text>
             </TouchableOpacity>
-        </View>
-    );
+        </ScrollView>
+        );
+    };
 
-    const renderRecommendations = () => (
-        <View style={styles.menuContainer}>
-            <Text style={styles.menuTitle}>Recommandations</Text>
-            <Text style={styles.sectionDesc}>Basé sur vos résultats, voici les actions prioritaires :</Text>
-            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.recommendationsScroll}>
-                {activeRecommendations.length > 0 ? (
-                    activeRecommendations.map((rec) => (
-                        <View key={rec.id} style={styles.recCard}>
-                            <View style={[styles.recCardIcon, { backgroundColor: rec.color + '15' }]}>
-                                <Ionicons name={rec.icon as any} size={26} color={rec.color} />
+    const renderAnalyzing = () => {
+        return (
+        <View style={styles.analyzingContainer}>
+            <LinearGradient
+                colors={['#039790', '#02665E']}
+                style={StyleSheet.absoluteFillObject}
+            />
+            <View style={styles.analyzingContent}>
+                <View style={styles.analyzingOrb}>
+                    <Animated.View style={[styles.analyzingPulse, {
+                        transform: [{
+                            scale: analysisProgress.interpolate({
+                                inputRange: [0, 50, 100],
+                                outputRange: [1, 1.2, 1]
+                            })
+                        }]
+                    }]} />
+                    <Ionicons name="medical" size={60} color="#FFF" />
+                </View>
+                
+                <Text style={styles.analyzingTitle}>Analyse en cours</Text>
+                <Text style={styles.analyzingSubtitle}>{analysisText}</Text>
+                
+                <View style={styles.analyzingProgressBg}>
+                    <Animated.View style={[styles.analyzingProgressFill, {
+                        width: analysisProgress.interpolate({
+                            inputRange: [0, 100],
+                            outputRange: ['0%', '100%']
+                        })
+                    }]} />
+                </View>
+                <Animated.Text style={styles.analyzingPercent}>
+                    {analysisProgress.interpolate({
+                        inputRange: [0, 100],
+                        outputRange: ['0%', '100%']
+                    })}
+                </Animated.Text>
+            </View>
+        </View>
+        );
+    };
+
+    const renderTimerPopup = () => {
+        if (!isTimerVisible) return null;
+        
+        const formatTime = (seconds: number) => {
+            const m = Math.floor(seconds / 60);
+            const s = seconds % 60;
+            return `${m}:${s < 10 ? '0' : ''}${s}`;
+        };
+
+        return (
+            <Modal transparent visible={isTimerVisible} animationType="fade">
+                <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.7)', justifyContent: 'center', alignItems: 'center', padding: 20 }}>
+                    <BlurView intensity={20} style={StyleSheet.absoluteFill} tint="dark" />
+                    <View style={{ 
+                        width: '100%', 
+                        maxWidth: 340,
+                        backgroundColor: '#FFF', 
+                        borderRadius: 32, 
+                        padding: 30, 
+                        alignItems: 'center',
+                        shadowColor: '#000',
+                        shadowOffset: { width: 0, height: 10 },
+                        shadowOpacity: 0.3,
+                        shadowRadius: 20,
+                        elevation: 10
+                    }}>
+                        <TouchableOpacity 
+                            onPress={() => { setIsTimerVisible(false); setIsTimerRunning(false); }}
+                            style={{ position: 'absolute', top: 20, right: 20, zIndex: 10 }}
+                        >
+                            <Ionicons name="close-circle" size={32} color="#CBD5E1" />
+                        </TouchableOpacity>
+
+                        <View style={{ 
+                            width: 80, 
+                            height: 80, 
+                            borderRadius: 40, 
+                            backgroundColor: '#F0FDFA', 
+                            justifyContent: 'center', 
+                            alignItems: 'center',
+                            marginBottom: 20
+                        }}>
+                            <Ionicons name="fitness" size={40} color="#039790" />
+                        </View>
+
+                        <Text style={{ fontSize: 18, fontWeight: '900', color: '#0F172A', textAlign: 'center', marginBottom: 8 }}>
+                            {timerMissionLabel}
+                        </Text>
+                        <Text style={{ fontSize: 13, color: '#64748B', textAlign: 'center', marginBottom: 30 }}>
+                            Réalisez cet exercice maintenant pour améliorer votre score.
+                        </Text>
+
+                        <View style={{ 
+                            width: 180, 
+                            height: 180, 
+                            borderRadius: 90, 
+                            borderWidth: 8, 
+                            borderColor: '#F1F5F9',
+                            justifyContent: 'center',
+                            alignItems: 'center',
+                            marginBottom: 40
+                        }}>
+                            <Text style={{ fontSize: 48, fontWeight: '900', color: '#0F172A', fontVariant: ['tabular-nums'] }}>
+                                {formatTime(timerSeconds)}
+                            </Text>
+                            <Text style={{ fontSize: 12, fontWeight: '700', color: '#94A3B8', marginTop: -5 }}>RESTANT</Text>
+                        </View>
+
+                        <View style={{ flexDirection: 'row', gap: 15, width: '100%' }}>
+                            <TouchableOpacity 
+                                onPress={() => setIsTimerRunning(!isTimerRunning)}
+                                style={{ 
+                                    flex: 1,
+                                    height: 60, 
+                                    backgroundColor: isTimerRunning ? '#FACC15' : '#039790', 
+                                    borderRadius: 20, 
+                                    justifyContent: 'center', 
+                                    alignItems: 'center',
+                                    flexDirection: 'row',
+                                    gap: 10
+                                }}
+                            >
+                                <Ionicons name={isTimerRunning ? "pause" : "play"} size={24} color="#FFF" />
+                                <Text style={{ color: '#FFF', fontSize: 18, fontWeight: '900' }}>
+                                    {isTimerRunning ? "Pause" : "Démarrer"}
+                                </Text>
+                            </TouchableOpacity>
+                        </View>
+                    </View>
+                </View>
+            </Modal>
+        );
+    };
+
+    const renderRecommendations = () => {
+        const p = buildProfileV2(answers, profileWeight, profileHeight, profileAge, profileSex);
+
+        // ── Score verrouillé sur le dernier test validé ────────────────────────
+        // On ne recalcule en direct que si aucun test validé n'existe
+        let score_final: number;
+        let nColor: string;
+        let nLabel: string;
+        let R: any;
+
+        if (lastScoreDetails && lastScoreDetails.score_global > 0) {
+            score_final = lastScoreDetails.score_global;
+            nColor = lastScoreDetails.statut_color ?? '#039790';
+            nLabel = lastScoreDetails.statut ?? 'Score';
+            // Compute R only for week/signaux generation if needed
+            R = computeScore(p);
+        } else {
+            // Pas de test validé : calcul en direct
+            R = computeScore(p);
+            score_final = R.score;
+            nColor = R.statut_color;
+            nLabel = R.statut;
+        }
+
+        let week = lastScoreDetails?.v2_week;
+        let signaux = lastScoreDetails?.v2_signaux || lastScoreDetails?.v2_results?.signaux;
+        
+        if (!week || !signaux) {
+            const matrix = generateMissionMatrix(R, p);
+            week = matrix.week;
+            signaux = matrix.signaux;
+        }
+
+        const today = week[recDay];
+        const todayObj = today && today.slot1 ? today : (Array.isArray(today) ? {
+            slot1: { mission: today[0], pilier: today[0]?.pillar || 'activite' },
+            slot2: { mission: today[1], pilier: today[1]?.pillar || 'nutrition' },
+            slot3: { mission: today[2], pilier: today[2]?.pillar || 'stress_sommeil' }
+        } : today);
+
+        return (
+            <View style={{ flex: 1, backgroundColor: '#F4F7F9' }}>
+                <View style={{ flexDirection: 'row', backgroundColor: '#fff', borderBottomWidth: 1, borderBottomColor: '#E5E7EB', paddingHorizontal: 16 }}>
+                    {(['risques', 'missions', 'dimensions'] as const).map(t => (
+                        <TouchableOpacity key={t} onPress={() => setRecTab(t)} style={{ flex: 1, paddingVertical: 10, alignItems: 'center', borderBottomWidth: 2.5, borderBottomColor: recTab === t ? '#039790' : 'transparent' }}>
+                            <Text style={{ fontSize: 11, fontWeight: recTab === t ? '800' : '500', color: recTab === t ? '#039790' : '#9CA3AF' }}>
+                                {t === 'risques' ? '⚠️ Risques' : t === 'missions' ? '📅 Missions' : '📊 Piliers'}
+                            </Text>
+                        </TouchableOpacity>
+                    ))}
+                </View>
+
+                <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ padding: 14, paddingBottom: 88 }}>
+                    {recTab === 'risques' && (
+                        <View style={{ gap: 20 }}>
+                            {/* New Visual Score Card */}
+                            <View style={{ backgroundColor: '#FFF', borderRadius: 24, padding: 20, flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderColor: '#F1F5F9', elevation: 4, shadowColor: nColor, shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.15, shadowRadius: 16 }}>
+                                <View style={{ width: 64, height: 64, borderRadius: 32, borderWidth: 5, borderColor: nColor, alignItems: 'center', justifyContent: 'center', backgroundColor: nColor + '10', marginRight: 18 }}>
+                                    <Text style={{ fontSize: 22, fontWeight: '900', color: nColor }}>{score_final}</Text>
+                                </View>
+                                <View style={{ flex: 1 }}>
+                                    <Text style={{ fontSize: 12, color: '#64748B', fontWeight: '800', textTransform: 'uppercase', letterSpacing: 1 }}>Score de santé Vitalia V2</Text>
+                                    <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 4 }}>
+                                        <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: nColor, marginRight: 8 }} />
+                                        <Text style={{ fontSize: 20, fontWeight: '900', color: '#1E293B' }}>{nLabel}</Text>
+                                    </View>
+                                </View>
                             </View>
-                            <View style={styles.recCardContent}>
-                                <Text style={styles.recCardTitle}>{rec.title}</Text>
-                                <Text style={styles.recCardDesc}>{rec.desc}</Text>
-                                <TouchableOpacity 
-                                    style={styles.recCardAction}
-                                    onPress={() => {
-                                        if (rec.route) {
-                                            onNavigate?.(rec.route);
-                                        }
-                                    }}
-                                >
-                                    <Text style={[styles.recCardActionText, { color: rec.color }]}>Démarrer</Text>
-                                    <Ionicons name="chevron-forward" size={12} color={rec.color} />
-                                </TouchableOpacity>
+
+                            {/* Heart Age Card */}
+                            <View style={styles.heartAgeCard}>
+                                <View style={{ position: 'absolute', top: 15, right: 15, backgroundColor: '#FEF3C7', paddingHorizontal: 12, paddingVertical: 4, borderRadius: 10 }}>
+                                    <Text style={{ fontSize: 11, fontWeight: '800', color: '#D97706' }}>
+                                        {R.age_delta > 5 ? 'Élevé' : R.age_delta > 0 ? 'Modéré' : 'Optimal'}
+                                    </Text>
+                                </View>
+                                <View style={styles.heartAgeHeader}>
+                                    <View style={styles.heartAgeIconBox}>
+                                        <Ionicons name="heart" size={28} color="#EF4444" />
+                                    </View>
+                                    <View style={styles.heartAgeTextContent}>
+                                        <Text style={styles.heartAgeTitle}>Âge cardiaque</Text>
+                                        <Text style={[styles.heartAgeValue, { color: '#EF4444' }]}>{Math.round(R.age_coeur || 0)} ans</Text>
+                                        <Text style={{ fontSize: 12, color: '#64748B', marginTop: 2 }}>
+                                            Âge réel : {p.age} ans · <Text style={{ color: '#EF4444', fontWeight: '700' }}>Delta : +{Math.round(R.age_delta || 0)} ans</Text>
+                                        </Text>
+                                    </View>
+                                </View>
+                            </View>
+
+                            {/* Malus Box */}
+                            {R.malus > 0 && (
+                                <View style={{ backgroundColor: '#FFF', borderRadius: 24, padding: 18, borderWidth: 1, borderColor: '#FEE2E2', borderLeftWidth: 4, borderLeftColor: '#EF4444' }}>
+                                    <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 12 }}>
+                                        <Text style={{ fontSize: 18, marginRight: 8 }}>⚠️</Text>
+                                        <Text style={{ fontSize: 15, fontWeight: '800', color: '#B91C1C' }}>Malus appliqués ({R.malus} pts)</Text>
+                                    </View>
+                                    <View style={{ gap: 8 }}>
+                                        {R.malus_detail?.map((m: any, idx: number) => (
+                                            <View key={idx} style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                                                <Text style={{ fontSize: 13, color: '#475569', flex: 1 }}>{m.label}</Text>
+                                                <Text style={{ fontSize: 13, fontWeight: '800', color: '#EF4444', marginLeft: 10 }}>-{m.pts} pts</Text>
+                                            </View>
+                                        ))}
+                                    </View>
+                                </View>
+                            )}
+
+                            {/* Risk list with dots */}
+                            <View style={{ backgroundColor: '#FFF', borderRadius: 24, padding: 20, borderWidth: 1, borderColor: '#F1F5F9' }}>
+                                <Text style={{ fontSize: 16, fontWeight: '800', color: '#1E293B', marginBottom: 20 }}>Facteurs de risque identifiés</Text>
+                                <View style={{ gap: 16 }}>
+                                    {Object.entries(signaux || {}).flatMap(([pillar, tags]: [string, any]) => 
+                                        tags.map((tag: string, idx: number) => {
+                                            const meta = (META as any)[pillar] || { label: 'Risques' };
+                                            return (
+                                                <View key={`${pillar}-${idx}`} style={{ flexDirection: 'row', alignItems: 'center' }}>
+                                                    <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: '#F97316', marginRight: 15 }} />
+                                                    <View style={{ flex: 1 }}>
+                                                        <Text style={{ fontSize: 14, fontWeight: '700', color: '#1E293B' }}>{tag.replace(/_/g, ' ')}</Text>
+                                                        <Text style={{ fontSize: 12, color: '#94A3B8' }}>{meta.label}</Text>
+                                                    </View>
+                                                    <View style={{ backgroundColor: '#FEF9C3', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8 }}>
+                                                        <Text style={{ fontSize: 10, fontWeight: '800', color: '#D97706' }}>important</Text>
+                                                    </View>
+                                                </View>
+                                            );
+                                        })
+                                    )}
+                                    {(!signaux || Object.values(signaux).flat().length === 0) && (
+                                        <Text style={{ fontSize: 13, color: '#94A3B8', fontStyle: 'italic', textAlign: 'center' }}>Aucun facteur de risque critique identifié.</Text>
+                                    )}
+                                </View>
                             </View>
                         </View>
-                    ))
-                ) : (
-                    <View style={styles.emptyContainer}>
-                        <Ionicons name="checkmark-circle-outline" size={60} color="#10B981" />
-                        <Text style={styles.emptyTitle}>Tout va bien !</Text>
-                        <Text style={styles.emptyDesc}>Continuez vos bonnes habitudes pour maintenir votre score.</Text>
-                    </View>
-                )}
-            </ScrollView>
-            <TouchableOpacity style={styles.closeMenuBtn} onPress={() => setView('menu')}>
-                <Text style={styles.closeMenuBtnText}>Retour au menu</Text>
-            </TouchableOpacity>
-        </View>
-    );
+                    )}
+
+                    {recTab === 'missions' && (
+                        <>
+                            <View style={{ flexDirection: 'row', gap: 4, marginBottom: 12 }}>
+                                {['J1', 'J2', 'J3', 'J4', 'J5', 'J6', 'J7'].map((j, i) => (
+                                    <TouchableOpacity key={i} onPress={() => setRecDay(i)} style={{ flex: 1, paddingVertical: 8, borderRadius: 10, alignItems: 'center', borderWidth: 1.5, borderColor: recDay === i ? '#039790' : '#E5E7EB', backgroundColor: recDay === i ? '#E6F7F5' : '#fff' }}>
+                                        <Text style={{ fontSize: 10, fontWeight: recDay === i ? '800' : '400', color: recDay === i ? '#039790' : '#9CA3AF' }}>{j}</Text>
+                                    </TouchableOpacity>
+                                ))}
+                            </View>
+
+                            <VitaliaSummaryCard
+                                score={score_final}
+                                label={nLabel}
+                                color={nColor}
+                                signaux={signaux}
+                                recDay={recDay}
+                                todayObj={todayObj}
+                                currentSteps={currentSteps}
+                                completedMissions={completedMissions}
+                                didDismissCheckin={didDismissDay3Interstitial}
+                                onMissionPress={handleMissionAction}
+                                onNewTest={() => {
+                                    setView('test');
+                                    setCurrentStep(0);
+                                }}
+                                onBilanAction={async () => {
+                                    await AsyncStorage.setItem('vitalia_day3_checkin_handled', 'true');
+                                    setDidDismissDay3Interstitial(true);
+                                    onClose();
+                                    onNavigate?.('EquilibreDashboard');
+                                }}
+                                onBilanDismiss={async () => {
+                                    await AsyncStorage.setItem('vitalia_day3_checkin_handled', 'true');
+                                    setDidDismissDay3Interstitial(true);
+                                }}
+                            />
+
+                            <View style={{ height: 20 }} />
+
+                            {['slot1', 'slot2', 'slot3'].map((slotKey, idx) => {
+                                const slot = todayObj[slotKey];
+                                if (!slot?.mission) return null;
+                                const isDone = completedMissions.includes(slot.mission.id);
+                                const pillarKey = slot.pilier;
+                                const meta = (META as any)[pillarKey] || { emoji: '🎯', color: '#64748B', label: 'Action', bg: '#F1F5F9' };
+                                
+                                let pillarScore = 0;
+                                if (pillarKey === 'cardio') pillarScore = R.blocs.B?.score || 0;
+                                else if (pillarKey === 'metabolique') pillarScore = R.blocs.C?.score || 0;
+                                else if (pillarKey === 'stress_sommeil') pillarScore = R.blocs.D?.score || 0;
+                                else if (pillarKey === 'activite') pillarScore = R.blocs.A?.detail?.act || 0;
+                                else if (pillarKey === 'alimentation') pillarScore = R.blocs.A?.detail?.ali || 0;
+                                
+                                const sectionLabels = ['URGENCE DU JOUR', 'RISQUE SECONDAIRE', 'ÉQUILIBRE SEMAINE'];
+                                const sectionColors = ['#FEE2E2', '#FFEDD5', '#E0F2FE'];
+                                const sectionTextColors = ['#991B1B', '#92400E', '#075985'];
+
+                                return (
+                                    <View key={slotKey} style={{ marginBottom: 24 }}>
+                                        {/* Numbered Header */}
+                                        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+                                            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                                                <View style={{ width: 22, height: 22, borderRadius: 11, backgroundColor: sectionTextColors[idx], alignItems: 'center', justifyContent: 'center', marginRight: 8 }}>
+                                                    <Text style={{ color: '#fff', fontSize: 12, fontWeight: '900' }}>{idx + 1}</Text>
+                                                </View>
+                                                <Text style={{ fontSize: 13, fontWeight: '900', color: sectionTextColors[idx] }}>{sectionLabels[idx]}</Text>
+                                            </View>
+                                            <Text style={{ fontSize: 11, color: '#94A3B8', fontWeight: '600' }}>via {meta.label}</Text>
+                                        </View>
+
+                                        {/* Pillar Score Card */}
+                                        <View style={{ backgroundColor: '#FFF', borderRadius: 24, padding: 16, marginBottom: 8, borderWidth: 1, borderColor: '#F1F5F9', elevation: 2, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 5 }}>
+                                            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                                                <View style={{ width: 44, height: 44, borderRadius: 14, backgroundColor: meta.bg, alignItems: 'center', justifyContent: 'center', marginRight: 12 }}>
+                                                    <Text style={{ fontSize: 24 }}>{meta.emoji}</Text>
+                                                </View>
+                                                <View style={{ flex: 1 }}>
+                                                    <Text style={{ fontSize: 14, fontWeight: '800', color: '#1E293B' }}>{meta.label} · {Math.round(pillarScore * 100)}/100</Text>
+                                                    <View style={{ height: 6, backgroundColor: '#F1F5F9', borderRadius: 3, marginTop: 8, overflow: 'hidden' }}>
+                                                        <View style={{ height: '100%', width: `${pillarScore * 100}%`, backgroundColor: meta.color }} />
+                                                    </View>
+                                                </View>
+                                                <View style={{ width: 44, height: 44, borderRadius: 22, borderWidth: 4, borderColor: meta.color, alignItems: 'center', justifyContent: 'center', marginLeft: 15 }}>
+                                                    <Text style={{ fontSize: 13, fontWeight: '900', color: meta.color }}>{Math.round(pillarScore * 100)}</Text>
+                                                </View>
+                                            </View>
+                                        </View>
+
+                                        {/* Detailed Mission Box */}
+                                        <TouchableOpacity 
+                                            style={{ backgroundColor: '#FFF', borderRadius: 24, padding: 20, borderWidth: 1, borderColor: isDone ? '#10B981' : '#F1F5F9', elevation: 2 }}
+                                            onPress={() => !isDone && handleMissionAction(slot.mission.id)}
+                                        >
+                                            <Text style={{ fontSize: 11, color: '#94A3B8', fontWeight: '700', marginBottom: 6 }}>{slot.mission.id || 'ACT-01'}</Text>
+                                            <Text style={{ fontSize: 16, fontWeight: '800', color: '#0F172A', marginBottom: 12 }}>{slot.mission.label}</Text>
+                                            
+                                            <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap', marginBottom: 16 }}>
+                                                {(signaux[pillarKey] || []).slice(0, 2).map((s: string, i: number) => (
+                                                    <View key={i} style={{ backgroundColor: meta.bg, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10 }}>
+                                                        <Text style={{ fontSize: 11, color: meta.color, fontWeight: '700' }}>{s.replace(/_/g, ' ')}</Text>
+                                                    </View>
+                                                ))}
+                                                <View style={{ flex: 1 }} />
+                                                <View style={{ backgroundColor: '#F1F5F9', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10 }}>
+                                                    <Text style={{ fontSize: 11, color: '#64748B', fontWeight: '700' }}>diff.{slot.mission.difficulty || 1} <Text style={{ color: meta.color }}>+{slot.mission.xp || 5}pts</Text></Text>
+                                                </View>
+                                            </View>
+
+                                            <View style={{ height: 1, backgroundColor: '#F1F5F9', marginBottom: 12 }} />
+                                            
+                                            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                                                <Text style={{ fontSize: 16, marginRight: 8 }}>🎯</Text>
+                                                <Text style={{ fontSize: 12, color: '#64748B', flex: 1 }}>Signaux actifs : {(signaux[pillarKey] || []).join(' · ') || 'Suivi préventif'}</Text>
+                                                {isDone && <Ionicons name="checkmark-circle" size={20} color="#10B981" />}
+                                            </View>
+                                        </TouchableOpacity>
+                                    </View>
+                                );
+                            })}
+                        </>
+                    )}
+
+                    {recTab === 'dimensions' && (
+                        <View style={{ gap: 10 }}>
+                            {Object.entries(R.blocs as any).map(([key, bloc]: [string, any]) => {
+                                const pct = Math.round(bloc.score * 100);
+                                const col = bloc.score >= 0.75 ? "#16a34a" : bloc.score >= 0.50 ? "#d97706" : "#dc2626";
+                                return (
+                                    <View key={key} style={{ backgroundColor: '#fff', borderRadius: 16, padding: 14, borderWidth: 1, borderColor: '#E5E7EB' }}>
+                                        <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 12 }}>
+                                            <View style={{ width: 42, height: 42, borderRadius: 13, backgroundColor: col + '18', alignItems: 'center', justifyContent: 'center', marginRight: 12, flexShrink: 0 }}>
+                                                <Text style={{ fontSize: 22 }}>{bloc.icon}</Text>
+                                            </View>
+                                            <View style={{ flex: 1 }}>
+                                                <Text style={{ fontSize: 13, fontWeight: '700', color: '#111827' }}>Bloc {key}: {bloc.label}</Text>
+                                                <Text style={{ fontSize: 10, color: '#9CA3AF' }}>Poids : {bloc.poids} · Réf : {bloc.ref}</Text>
+                                            </View>
+                                            <View style={{ width: 48, height: 48, borderRadius: 24, borderWidth: 5, borderColor: col, alignItems: 'center', justifyContent: 'center' }}>
+                                                <Text style={{ fontSize: 13, fontWeight: '900', color: col }}>{pct}</Text>
+                                            </View>
+                                        </View>
+                                        <View style={{ height: 6, backgroundColor: '#F3F4F6', borderRadius: 3, overflow: 'hidden' }}>
+                                            <View style={{ height: '100%', width: `${pct}%` as any, backgroundColor: col, borderRadius: 3 }} />
+                                        </View>
+                                    </View>
+                                );
+                            })}
+                        </View>
+                    )}
+                </ScrollView>
+                <TouchableOpacity style={[styles.closeMenuBtn, { position: 'absolute', bottom: 12, left: 14, right: 14 }]} onPress={() => setView('menu')}>
+                    <Text style={styles.closeMenuBtnText}>Retour au menu</Text>
+                </TouchableOpacity>
+            </View>
+        );
+    };
 
     const renderAbout = () => (
         <ScrollView showsVerticalScrollIndicator={false} style={styles.menuContainer}>
             <View style={styles.aboutContent}>
                 <Text style={styles.aboutMainTitle}>À propos du Score de Santé et de l’Âge Cardiaque</Text>
-                
                 <Text style={styles.aboutParagraph}>
                     Le Score de Santé est calculé à partir de vos réponses à différents questionnaires de santé. Ces informations sont analysées par des algorithmes médicaux basés sur des modèles scientifiques validés et des recommandations internationales.
                 </Text>
-                
                 <Text style={styles.aboutParagraph}>
                     Ces outils permettent d’estimer certains risques pour votre santé et de vous proposer des conseils personnalisés de prévention, afin de mieux comprendre et suivre votre état de santé.
                 </Text>
-
                 <View style={styles.aboutSeparator} />
-
                 <Text style={styles.aboutSectionTitle}>Votre Âge Cardiaque : une estimation scientifique</Text>
-                
                 <Text style={styles.aboutParagraph}>
                     Votre Âge Cardiaque n’est pas une estimation faite au hasard. Il repose sur l’un des modèles mathématiques les plus robustes de la médecine moderne : <Text style={{ fontWeight: '700' }}>Algorithme de D’Agostino</Text>, issu de la célèbre <Text style={{ fontStyle: 'italic' }}>Framingham Heart Study</Text>.
                 </Text>
-
                 <View style={styles.scientificHighlight}>
                     <Ionicons name="globe-outline" size={20} color="#039790" style={{ marginRight: 10 }} />
                     <View style={{ flex: 1 }}>
@@ -1323,32 +2271,9 @@ export const HealthScoreModal = ({ visible, onClose, onComplete, onNavigate }: H
                         </Text>
                     </View>
                 </View>
-
-                <Text style={styles.aboutSectionTitle}>L’innovation Vitalia : rendre la médecine compréhensible</Text>
-                
-                <Text style={styles.aboutParagraph}>
-                    Traditionnellement, ce calcul nécessite des données cliniques précises (comme le taux de cholestérol HDL ou la pression artérielle mesurée).
-                </Text>
-
-                <Text style={styles.aboutParagraph}>
-                    L’innovation de Vitalia est d’avoir simplifié ces variables en questions accessibles du quotidien (silhouette, essoufflement, habitudes de vie, activité physique, etc.).
-                </Text>
-
-                <View style={styles.infoBox}>
-                    <Text style={styles.infoBoxText}>
-                        <Text style={{ fontWeight: '700' }}>Précision :</Text> certaines données sont estimées à l’aide de valeurs de substitution basées sur les moyennes épidémiologiques, afin d’alimenter les modèles de calcul.
-                    </Text>
-                </View>
-
-                <Text style={styles.aboutParagraph}>
-                    <Text style={{ fontWeight: '700' }}>Objectif :</Text> vous offrir une prise de conscience rapide de votre santé cardiovasculaire, sans attendre des examens médicaux.
-                </Text>
-
                 <TouchableOpacity 
                     style={styles.fullTestLink}
-                    onPress={() => {
-                        onNavigate?.('PreventionHome');
-                    }}
+                    onPress={() => onNavigate?.('PreventionHome')}
                 >
                     <Text style={styles.fullTestIcon}>🔎</Text>
                     <View style={{ flex: 1 }}>
@@ -1359,16 +2284,12 @@ export const HealthScoreModal = ({ visible, onClose, onComplete, onNavigate }: H
                         <Text style={styles.fullTestPath}>🛡️ Bouclier Santé → Parcours Hypertension Artérielle (HTA)</Text>
                     </View>
                 </TouchableOpacity>
-
-                <View style={styles.aboutSeparator} />
-
                 <View style={styles.disclaimerBox}>
                     <Text style={styles.disclaimerTitle}>⚠️ Important :</Text>
                     <Text style={styles.disclaimerText}>
                         Le Score de Santé et l’Âge Cardiaque sont des outils de prévention et de sensibilisation. Ils ne remplacent pas l’avis ni le diagnostic d’un professionnel de santé.
                     </Text>
                 </View>
-
                 <TouchableOpacity style={[styles.closeMenuBtn, { marginTop: 20 }]} onPress={() => setView('menu')}>
                     <Text style={styles.closeMenuBtnText}>Retour au menu</Text>
                 </TouchableOpacity>
@@ -1399,7 +2320,6 @@ export const HealthScoreModal = ({ visible, onClose, onComplete, onNavigate }: H
                         </View>
                     )}
                 </View>
-
                 <Text style={styles.evolutionTitle}>Historique des tests</Text>
                 <View style={styles.historyList}>
                     {history.map((item, index) => (
@@ -1415,9 +2335,6 @@ export const HealthScoreModal = ({ visible, onClose, onComplete, onNavigate }: H
                             </View>
                         </View>
                     ))}
-                    {history.length === 0 && (
-                        <Text style={styles.emptyDesc}>Aucun historique disponible.</Text>
-                    )}
                 </View>
             </ScrollView>
             <TouchableOpacity style={styles.closeMenuBtn} onPress={() => setView('menu')}>
@@ -1433,71 +2350,59 @@ export const HealthScoreModal = ({ visible, onClose, onComplete, onNavigate }: H
                 <View style={styles.sheet}>
                     <View style={styles.handle} />
                     
-                    <View style={styles.header}>
-                        {view === 'test' && currentStep > 0 && !isFinished ? (
-                            <TouchableOpacity style={styles.backBtn} onPress={prevStep}>
-                                <Ionicons name="chevron-back" size={24} color="#0F172A" />
-                            </TouchableOpacity>
-                        ) : view === 'menu' ? (
-                            <TouchableOpacity style={styles.backBtn} onPress={onClose}>
-                                <Ionicons name="close" size={26} color="#0F172A" />
-                            </TouchableOpacity>
-                        ) : (
-                            <TouchableOpacity style={styles.backBtn} onPress={() => setView('menu')}>
-                                <Ionicons name="close" size={24} color="#0F172A" />
-                            </TouchableOpacity>
-                        )}
-
-                        {view === 'test' && !isFinished ? (
-                            <View style={styles.progressContainer}>
-                                <View style={styles.progressBarBg}>
-                                    <Animated.View style={[styles.progressBarFill, { width: progressAnim.interpolate({ inputRange: [0, 100], outputRange: ['0%', '100%'] }) }]} />
-                                </View>
-                                <Text style={styles.progressText}>{currentStep + 1}/{STEPS.length}</Text>
-                            </View>
-                        ) : (
-                            <View style={{ alignItems: 'center' }}>
-                                <Text style={styles.headerTitle}>
-                                    {view === 'menu' ? 'Score de Santé Vitalia' : view === 'summary' ? 'Mes Résultats' : view === 'recommendations' ? 'Recommandations' : view === 'about' ? 'À Propos' : 'Historiques'}
-                                </Text>
-                                {view === 'menu' && (
-                                    <TouchableOpacity 
-                                        style={styles.infoNoteBtn}
-                                        onPress={() => setView('about')}
-                                    >
-                                        <Ionicons name="information-circle-outline" size={14} color="#039790" />
-                                        <Text style={styles.infoNoteText}>Note importante : à propos de ce score</Text>
+                    {view === 'analyzing' ? (
+                        renderAnalyzing()
+                    ) : (
+                        <>
+                            <View style={styles.header}>
+                                {view === 'test' && currentStep > 0 && !isFinished ? (
+                                    <TouchableOpacity style={styles.backBtn} onPress={prevStep}>
+                                        <Ionicons name="chevron-back" size={24} color="#0F172A" />
+                                    </TouchableOpacity>
+                                ) : (
+                                    <TouchableOpacity style={styles.backBtn} onPress={() => setView('menu')}>
+                                        <Ionicons name="close" size={24} color="#0F172A" />
                                     </TouchableOpacity>
                                 )}
+
+                                <View style={{ alignItems: 'center' }}>
+                                    <Text style={styles.headerTitle}>
+                                        {view === 'menu' ? 'Score de Santé Vitalia' : view === 'summary' ? 'Profil' : view === 'recommendations' ? 'Détails du score' : view === 'about' ? 'À Propos' : 'Historiques'}
+                                    </Text>
+                                </View>
+                                <View style={{ width: 40 }} />
                             </View>
-                        )}
 
-                        <View style={{ width: 40 }} />
-                    </View>
+                            <View style={styles.content}>
+                                {view === 'menu' && renderMenu()}
+                                {view === 'test' && renderStepContent()}
+                                {view === 'summary' && renderSummary()}
+                                {view === 'recommendations' && renderRecommendations()}
+                                {view === 'evolution' && renderEvolution()}
+                                {view === 'about' && renderAbout()}
+                            </View>
 
-                    <View style={styles.content}>
-                        {view === 'menu' && renderMenu()}
-                        {view === 'test' && renderStepContent()}
-                        {view === 'summary' && renderSummary()}
-                        {view === 'recommendations' && renderRecommendations()}
-                        {view === 'evolution' && renderEvolution()}
-                        {view === 'about' && renderAbout()}
-                    </View>
-
-                    {view === 'test' && !isFinished && STEPS[currentStep].id !== 'start' && (
-                        <View style={styles.footer}>
-                            <TouchableOpacity 
-                                style={[styles.nextBtn, !isStepValid() && { backgroundColor: '#CBD5E1' }]} 
-                                onPress={nextStep}
-                                disabled={!isStepValid()}
-                            >
-                                <Text style={styles.nextBtnText}>
-                                    {currentStep === STEPS.length - 1 ? 'Terminer' : 'Suivant'}
-                                </Text>
-                                <Ionicons name="arrow-forward" size={16} color="#FFF" />
-                            </TouchableOpacity>
-                        </View>
+                            {view === 'test' && !isFinished && currentStep > 0 && (
+                                <View style={styles.footer}>
+                                    <TouchableOpacity 
+                                        style={[styles.nextBtn, !isStepValid() && { opacity: 0.5 }]} 
+                                        onPress={nextStep}
+                                        disabled={!isStepValid()}
+                                    >
+                                        <Text style={styles.nextBtnText}>
+                                            {currentStep === STEPS.length - 1 ? 'Terminer' : 'Suivant'}
+                                        </Text>
+                                        <Ionicons 
+                                            name={currentStep === STEPS.length - 1 ? 'checkmark-circle' : 'arrow-forward'} 
+                                            size={20} 
+                                            color="#FFF" 
+                                        />
+                                    </TouchableOpacity>
+                                </View>
+                            )}
+                        </>
                     )}
+                    {renderTimerPopup()}
                 </View>
             </View>
         </Modal>
@@ -1561,7 +2466,6 @@ const styles = StyleSheet.create({
         backgroundColor: '#E2E8F0',
         borderRadius: 4,
         overflow: 'hidden',
-        marginRight: 10,
     },
     progressBarFill: {
         height: '100%',
@@ -1570,8 +2474,9 @@ const styles = StyleSheet.create({
     },
     progressText: {
         fontSize: 12,
-        fontWeight: '600',
+        fontWeight: '700',
         color: '#64748B',
+        marginLeft: 10,
         width: 35,
     },
     content: {
@@ -1615,7 +2520,6 @@ const styles = StyleSheet.create({
     },
     menuHeaderText: {
         flex: 1,
-        alignItems: 'center',
     },
     menuTitle: {
         fontSize: 22,
@@ -1629,35 +2533,31 @@ const styles = StyleSheet.create({
         marginBottom: 8,
     },
     shareSection: {
-        alignItems: 'center',
+        alignItems: 'flex-start',
         backgroundColor: '#F0FDFA',
-        paddingHorizontal: 12,
-        paddingVertical: 10,
-        borderRadius: 12,
+        paddingHorizontal: 10,
+        paddingVertical: 8,
+        borderRadius: 10,
         marginTop: 4,
-        borderWidth: 1,
-        borderColor: '#CCFBF1',
-        width: '100%',
     },
     shareText: {
-        fontSize: 11,
+        fontSize: 10,
         color: '#134E4A',
         fontWeight: '600',
-        marginBottom: 8,
-        textAlign: 'center',
+        marginBottom: 4,
     },
     shareBtn: {
         flexDirection: 'row',
         alignItems: 'center',
         backgroundColor: '#039790',
-        paddingHorizontal: 10,
-        paddingVertical: 5,
-        borderRadius: 8,
+        paddingHorizontal: 8,
+        paddingVertical: 4,
+        borderRadius: 6,
         gap: 4,
     },
     shareBtnText: {
         color: '#FFF',
-        fontSize: 11,
+        fontSize: 10,
         fontWeight: '700',
     },
     menuGrid: {
@@ -1668,9 +2568,9 @@ const styles = StyleSheet.create({
     menuItem: {
         width: '48%',
         backgroundColor: '#FFF',
-        padding: 20,
+        padding: 18,
         borderRadius: 20,
-        marginBottom: 20,
+        marginBottom: 16,
         elevation: 2,
         shadowColor: '#000',
         shadowOffset: { width: 0, height: 2 },
@@ -1717,64 +2617,63 @@ const styles = StyleSheet.create({
         fontWeight: '600',
         color: '#64748B',
     },
-    startContent: {
-        flex: 1,
-        alignItems: 'center',
+    // Wheel Picker Styles
+    proPickerLabel: {
+        fontSize: 11,
+        fontWeight: '900',
+        color: '#94A3B8',
+        textTransform: 'uppercase',
+        letterSpacing: 1.5,
+    },
+    proPickerHighlight: {
+        position: 'absolute',
+        left: 0,
+        right: 0,
+        backgroundColor: 'rgba(3, 151, 144, 0.08)',
+        borderRadius: 10,
+    },
+    proPickerGlass: {
+        flexDirection: 'row',
+        backgroundColor: '#F8FAFC',
+        borderRadius: 20,
+        paddingHorizontal: 5,
+        borderWidth: 1,
+        borderColor: '#E2E8F0',
+        alignSelf: 'center',
+    },
+    proPickerDivider: {
+        width: 1,
+        height: '40%',
+        backgroundColor: 'rgba(0,0,0,0.05)',
+        alignSelf: 'center'
+    },
+    proWheelItem: {
+        height: itemHeight,
         justifyContent: 'center',
-        padding: 30,
-    },
-    startIconBox: {
-        marginBottom: 30,
-    },
-    startIconGradient: {
-        width: 100,
-        height: 100,
-        borderRadius: 30,
-        justifyContent: 'center',
         alignItems: 'center',
-        elevation: 8,
-        shadowColor: '#039790',
-        shadowOffset: { width: 0, height: 10 },
-        shadowOpacity: 0.3,
-        shadowRadius: 15,
     },
-    startTitle: {
-        fontSize: 26,
+    proWheelText: {
+        fontSize: 18,
         fontWeight: '800',
-        color: '#0F172A',
-        textAlign: 'center',
+        color: '#1E293B',
+    },
+    datePickerContainer: {
+        alignItems: 'center',
+        marginVertical: 10,
+    },
+    ageBadge: {
+        backgroundColor: '#F0FDFA',
+        paddingHorizontal: 12,
+        paddingVertical: 4,
+        borderRadius: 10,
         marginBottom: 10,
     },
-    startSubtitle: {
-        fontSize: 16,
+    ageBadgeText: {
+        fontSize: 14,
+        fontWeight: '800',
         color: '#039790',
-        fontWeight: '600',
-        marginBottom: 20,
-        textAlign: 'center',
     },
-    startDescription: {
-        fontSize: 15,
-        color: '#64748B',
-        textAlign: 'center',
-        lineHeight: 22,
-        marginBottom: 40,
-    },
-    primaryButton: {
-        flexDirection: 'row',
-        backgroundColor: '#039790',
-        paddingHorizontal: 30,
-        paddingVertical: 16,
-        borderRadius: 16,
-        alignItems: 'center',
-        justifyContent: 'center',
-        width: '100%',
-    },
-    primaryButtonText: {
-        color: '#FFF',
-        fontSize: 16,
-        fontWeight: '700',
-        marginRight: 10,
-    },
+    // Question & Input Styles
     stepScroll: {
         padding: 20,
     },
@@ -1899,38 +2798,96 @@ const styles = StyleSheet.create({
         borderTopWidth: 1,
         borderTopColor: '#F1F5F9',
     },
-    footer: {
+    discreteRow: {
         flexDirection: 'row',
-        padding: 20,
-        backgroundColor: '#FFF',
-        borderTopWidth: 1,
-        borderTopColor: '#E2E8F0',
-    },
-    skipBtn: {
-        paddingHorizontal: 20,
-        paddingVertical: 16,
-        marginRight: 10,
-    },
-    skipBtnText: {
-        fontSize: 15,
-        fontWeight: '600',
-        color: '#94A3B8',
-    },
-    nextBtn: {
-        flex: 1,
-        flexDirection: 'row',
-        backgroundColor: '#039790',
-        paddingVertical: 16,
-        borderRadius: 16,
         alignItems: 'center',
-        justifyContent: 'center',
+        justifyContent: 'space-between',
+        backgroundColor: '#F8FAFC',
+        padding: 14,
+        borderRadius: 16,
+        borderWidth: 1,
+        borderColor: '#E2E8F0',
+        marginTop: 5,
     },
-    nextBtnText: {
-        color: '#FFF',
+    discreteInfo: {
+        flexDirection: 'row',
+        alignItems: 'center',
+    },
+    discreteText: {
         fontSize: 16,
-        fontWeight: '700',
-        marginRight: 8,
+        color: '#64748B',
     },
+    modifyBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        backgroundColor: '#F0FDFA',
+        paddingHorizontal: 12,
+        paddingVertical: 8,
+        borderRadius: 10,
+        gap: 6,
+    },
+    modifyBtnText: {
+        fontSize: 14,
+        fontWeight: '700',
+        color: '#039790',
+    },
+    // Analyzing Screen Styles
+    analyzingContainer: {
+        flex: 1,
+        justifyContent: 'center',
+        alignItems: 'center',
+    },
+    analyzingContent: {
+        alignItems: 'center',
+        width: '80%',
+    },
+    analyzingOrb: {
+        width: 120,
+        height: 120,
+        borderRadius: 60,
+        backgroundColor: 'rgba(255,255,255,0.2)',
+        justifyContent: 'center',
+        alignItems: 'center',
+        marginBottom: 30,
+    },
+    analyzingPulse: {
+        position: 'absolute',
+        width: 120,
+        height: 120,
+        borderRadius: 60,
+        backgroundColor: 'rgba(255,255,255,0.3)',
+    },
+    analyzingTitle: {
+        fontSize: 24,
+        fontWeight: '900',
+        color: '#FFF',
+        marginBottom: 10,
+    },
+    analyzingSubtitle: {
+        fontSize: 16,
+        color: 'rgba(255,255,255,0.8)',
+        textAlign: 'center',
+        marginBottom: 40,
+        height: 50,
+    },
+    analyzingProgressBg: {
+        width: '100%',
+        height: 8,
+        backgroundColor: 'rgba(255,255,255,0.2)',
+        borderRadius: 4,
+        overflow: 'hidden',
+    },
+    analyzingProgressFill: {
+        height: '100%',
+        backgroundColor: '#FFF',
+    },
+    analyzingPercent: {
+        fontSize: 14,
+        fontWeight: '700',
+        color: '#FFF',
+        marginTop: 10,
+    },
+    // Results Styles
     resultContent: {
         alignItems: 'center',
         paddingBottom: 40,
@@ -1941,11 +2898,6 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
         alignItems: 'center',
         marginVertical: 30,
-    },
-    scoreOuterRing: {
-        ...StyleSheet.absoluteFillObject,
-        borderRadius: 100,
-        borderWidth: 10,
     },
     scoreCircle: {
         width: 170,
@@ -1976,7 +2928,67 @@ const styles = StyleSheet.create({
         fontWeight: '600',
         marginTop: 2,
     },
-
+    heartAgeCard: {
+        backgroundColor: '#FFF',
+        padding: 20,
+        borderRadius: 24,
+        marginBottom: 20,
+        elevation: 3,
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.1,
+        shadowRadius: 10,
+        borderWidth: 1,
+        borderColor: '#F1F5F9',
+        width: '100%',
+    },
+    heartAgeHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        marginBottom: 15,
+    },
+    heartAgeIconBox: {
+        width: 48,
+        height: 48,
+        borderRadius: 14,
+        backgroundColor: '#FFF1F2',
+        justifyContent: 'center',
+        alignItems: 'center',
+        marginRight: 15,
+    },
+    heartAgeTextContent: {
+        flex: 1,
+    },
+    heartAgeTitle: {
+        fontSize: 14,
+        color: '#64748B',
+        fontWeight: '600',
+        marginBottom: 2,
+    },
+    heartAgeValue: {
+        fontSize: 24,
+        fontWeight: '800',
+        color: '#0F172A',
+    },
+    heartAgeVerdictContainer: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingTop: 15,
+        borderTopWidth: 1,
+        borderTopColor: '#F1F5F9',
+    },
+    verdictIndicator: {
+        width: 8,
+        height: 8,
+        borderRadius: 4,
+        marginRight: 10,
+    },
+    heartAgeVerdict: {
+        fontSize: 14,
+        color: '#475569',
+        flex: 1,
+        lineHeight: 20,
+    },
     factorsList: {
         flexDirection: 'row',
         flexWrap: 'wrap',
@@ -2005,55 +3017,7 @@ const styles = StyleSheet.create({
         fontWeight: '600',
         color: '#475569',
     },
-    recommendationsScroll: {
-        paddingTop: 10,
-        paddingBottom: 20,
-    },
-    recCard: {
-        flexDirection: 'row',
-        backgroundColor: '#FFF',
-        padding: 16,
-        borderRadius: 20,
-        marginBottom: 15,
-        elevation: 2,
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.05,
-        shadowRadius: 8,
-    },
-    recCardIcon: {
-        width: 52,
-        height: 52,
-        borderRadius: 16,
-        justifyContent: 'center',
-        alignItems: 'center',
-        marginRight: 16,
-    },
-    recCardContent: {
-        flex: 1,
-        justifyContent: 'center',
-    },
-    recCardTitle: {
-        fontSize: 16,
-        fontWeight: '700',
-        color: '#1E293B',
-        marginBottom: 4,
-    },
-    recCardDesc: {
-        fontSize: 13,
-        color: '#64748B',
-        lineHeight: 18,
-        marginBottom: 8,
-    },
-    recCardAction: {
-        flexDirection: 'row',
-        alignItems: 'center',
-    },
-    recCardActionText: {
-        fontSize: 13,
-        fontWeight: '700',
-        marginRight: 4,
-    },
+    // History & Evolution Styles
     evolutionScroll: {
         paddingBottom: 30,
     },
@@ -2103,6 +3067,7 @@ const styles = StyleSheet.create({
         fontWeight: '800',
         color: '#1E293B',
         marginBottom: 15,
+        marginTop: 20,
     },
     sectionDesc: {
         fontSize: 14,
@@ -2167,158 +3132,57 @@ const styles = StyleSheet.create({
         textAlign: 'center',
         lineHeight: 20,
     },
-    autoSummaryContainer: {
-        backgroundColor: '#F1F5F9',
-        padding: 18,
-        borderRadius: 20,
-        marginTop: 15,
-        borderWidth: 1.5,
-        borderColor: '#CBD5E1',
-        elevation: 3,
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.1,
-        shadowRadius: 4,
+    // Recommendation Styles
+    recommendationsScroll: {
+        paddingTop: 10,
+        paddingBottom: 20,
     },
-    autoSummaryRow: {
+    recCard: {
         flexDirection: 'row',
-        alignItems: 'center',
-        marginBottom: 8,
-        flexWrap: 'wrap',
-    },
-    autoSummaryLabel: {
-        fontSize: 14,
-        color: '#64748B',
-        fontWeight: '600',
-    },
-    autoSummaryValue: {
-        fontSize: 14,
-        color: '#1E293B',
-        fontWeight: '700',
-        flex: 1,
-        flexWrap: 'wrap',
-    },
-    discreteRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        backgroundColor: '#F8FAFC',
-        padding: 14,
-        borderRadius: 16,
-        borderWidth: 1,
-        borderColor: '#E2E8F0',
-        marginTop: 5,
-    },
-    discreteInfo: {
-        flexDirection: 'row',
-        alignItems: 'center',
-    },
-    discreteText: {
-        fontSize: 16,
-        color: '#64748B',
-    },
-    modifyBtn: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        backgroundColor: '#F0FDFA',
-        paddingHorizontal: 12,
-        paddingVertical: 8,
-        borderRadius: 10,
-        gap: 6,
-    },
-    modifyBtnText: {
-        fontSize: 14,
-        fontWeight: '700',
-        color: '#039790',
-    },
-    heartAgeCard: {
         backgroundColor: '#FFF',
-        padding: 20,
-        borderRadius: 24,
-        marginBottom: 20,
-        elevation: 3,
+        padding: 16,
+        borderRadius: 20,
+        marginBottom: 15,
+        elevation: 2,
         shadowColor: '#000',
         shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.1,
-        shadowRadius: 10,
-        borderWidth: 1,
-        borderColor: '#F1F5F9',
+        shadowOpacity: 0.05,
+        shadowRadius: 8,
     },
-    heartAgeHeader: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        marginBottom: 15,
-    },
-    heartAgeIconBox: {
-        width: 48,
-        height: 48,
-        borderRadius: 14,
-        backgroundColor: '#FFF1F2',
+    recCardIcon: {
+        width: 52,
+        height: 52,
+        borderRadius: 16,
         justifyContent: 'center',
         alignItems: 'center',
-        marginRight: 15,
+        marginRight: 16,
     },
-    heartAgeTextContent: {
+    recCardContent: {
         flex: 1,
+        justifyContent: 'center',
     },
-    heartAgeTitle: {
-        fontSize: 14,
-        color: '#64748B',
-        fontWeight: '600',
-        marginBottom: 2,
-    },
-    heartAgeValue: {
-        fontSize: 24,
-        fontWeight: '800',
-        color: '#0F172A',
-    },
-    heartAgeVerdictContainer: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        paddingTop: 15,
-        borderTopWidth: 1,
-        borderTopColor: '#F1F5F9',
-    },
-    verdictIndicator: {
-        width: 8,
-        height: 8,
-        borderRadius: 4,
-        marginRight: 10,
-    },
-    heartAgeVerdict: {
-        fontSize: 14,
-        color: '#475569',
-        flex: 1,
-        lineHeight: 20,
-    },
-    cardCTA: {
-        backgroundColor: '#F0FDFA',
-        paddingHorizontal: 12,
-        paddingVertical: 6,
-        borderRadius: 8,
-        borderWidth: 1,
-        borderColor: '#039790',
-    },
-    cardCTAText: {
-        fontSize: 12,
+    recCardTitle: {
+        fontSize: 16,
         fontWeight: '700',
-        color: '#039790',
+        color: '#1E293B',
+        marginBottom: 4,
     },
-    infoNoteBtn: {
+    recCardDesc: {
+        fontSize: 13,
+        color: '#64748B',
+        lineHeight: 18,
+        marginBottom: 8,
+    },
+    recCardAction: {
         flexDirection: 'row',
         alignItems: 'center',
-        marginTop: 8,
-        gap: 6,
     },
-    infoNoteText: {
+    recCardActionText: {
         fontSize: 13,
-        color: '#039790',
-        fontWeight: '600',
-        textDecorationLine: 'underline',
+        fontWeight: '700',
+        marginRight: 4,
     },
-    aboutContent: {
-        paddingBottom: 40,
-    },
+    // About Styles
     aboutMainTitle: {
         fontSize: 22,
         fontWeight: '800',
@@ -2432,6 +3296,39 @@ const styles = StyleSheet.create({
         lineHeight: 18,
         fontWeight: '500',
     },
+    // Modal & Content Styles
+    footer: {
+        flexDirection: 'row',
+        padding: 20,
+        backgroundColor: '#FFF',
+        borderTopWidth: 1,
+        borderTopColor: '#E2E8F0',
+    },
+    skipBtn: {
+        paddingHorizontal: 20,
+        paddingVertical: 16,
+        marginRight: 10,
+    },
+    skipBtnText: {
+        fontSize: 15,
+        fontWeight: '600',
+        color: '#94A3B8',
+    },
+    nextBtn: {
+        flex: 1,
+        flexDirection: 'row',
+        backgroundColor: '#039790',
+        paddingVertical: 16,
+        borderRadius: 16,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    nextBtnText: {
+        color: '#FFF',
+        fontSize: 16,
+        fontWeight: '700',
+        marginRight: 8,
+    },
     answersContainer: {
         marginTop: 15,
         backgroundColor: '#FFF',
@@ -2469,5 +3366,115 @@ const styles = StyleSheet.create({
         fontWeight: '700',
         textAlign: 'right',
         flex: 1,
+    },
+    infoNoteBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        marginTop: 8,
+        gap: 6,
+    },
+    infoNoteText: {
+        fontSize: 13,
+        color: '#039790',
+        fontWeight: '600',
+        textDecorationLine: 'underline',
+    },
+    // Missing Start Screen Styles
+    startContent: {
+        flex: 1,
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: 30,
+    },
+    startIconBox: {
+        marginBottom: 30,
+    },
+    startIconGradient: {
+        width: 100,
+        height: 100,
+        borderRadius: 30,
+        justifyContent: 'center',
+        alignItems: 'center',
+        elevation: 8,
+        shadowColor: '#039790',
+        shadowOffset: { width: 0, height: 10 },
+        shadowOpacity: 0.3,
+        shadowRadius: 15,
+    },
+    startTitle: {
+        fontSize: 26,
+        fontWeight: '800',
+        color: '#0F172A',
+        textAlign: 'center',
+        marginBottom: 10,
+    },
+    startSubtitle: {
+        fontSize: 16,
+        color: '#039790',
+        fontWeight: '600',
+        marginBottom: 20,
+        textAlign: 'center',
+    },
+    startDescription: {
+        fontSize: 15,
+        color: '#64748B',
+        textAlign: 'center',
+        lineHeight: 22,
+        marginBottom: 40,
+    },
+    primaryButton: {
+        flexDirection: 'row',
+        backgroundColor: '#039790',
+        paddingHorizontal: 30,
+        paddingVertical: 16,
+        borderRadius: 16,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    primaryButtonText: {
+        color: '#FFF',
+        fontSize: 16,
+        fontWeight: '700',
+        marginRight: 10,
+    },
+    // Missing Results/Summary Styles
+    autoSummaryContainer: {
+        backgroundColor: '#F1F5F9',
+        padding: 18,
+        borderRadius: 20,
+        marginTop: 15,
+        borderWidth: 1.5,
+        borderColor: '#CBD5E1',
+        elevation: 3,
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.1,
+        shadowRadius: 4,
+    },
+    autoSummaryRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        marginBottom: 8,
+        flexWrap: 'wrap',
+    },
+    autoSummaryLabel: {
+        fontSize: 14,
+        color: '#64748B',
+        fontWeight: '600',
+    },
+    autoSummaryValue: {
+        fontSize: 14,
+        color: '#1E293B',
+        fontWeight: '700',
+        flex: 1,
+        flexWrap: 'wrap',
+    },
+    scoreOuterRing: {
+        ...StyleSheet.absoluteFillObject,
+        borderRadius: 100,
+        borderWidth: 10,
+    },
+    aboutContent: {
+        paddingBottom: 40,
     },
 });

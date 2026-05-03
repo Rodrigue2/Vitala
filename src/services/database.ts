@@ -3075,3 +3075,20 @@ export const verifyUserCredentials = async (telephone: string, dob: string): Pro
     return false;
   }
 };
+
+/**
+ * Récupère les détails d'une ordonnance
+ */
+export const getOrdonnanceDetails = async (codeOrdonnance: string): Promise<any[]> => {
+  const db = await getDBConnectionInternal();
+  try {
+    const result = await db.getAllAsync<any>(
+      'SELECT * FROM ordonnance_details WHERE code_ordonnance = ?',
+      [codeOrdonnance]
+    );
+    return result || [];
+  } catch (error) {
+    console.error('❌ Error getting ordonnance details:', error);
+    return [];
+  }
+};

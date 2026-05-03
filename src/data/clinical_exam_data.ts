@@ -75,7 +75,7 @@ export const PHYSICAL_EXAM_CONFIGS: ClinicalExamConfig[] = [
         sections: [
             {
                 fields: [
-                    { id: 'ta', label: "Tension artérielle (mmHg)", options: [], type: 'input' },
+                    { id: 'ta', label: "Tension artérielle (cmHg)", options: [], type: 'input' },
                     { id: 'scoliose', label: "Scoliose", options: ["Normale", "Anormale"], type: 'checkbox-group' },
                     { id: 'vision', label: "Vision", options: ["Normale", "Anormale"], type: 'checkbox-group' },
                     { id: 'audition', label: "Audition", options: ["Normale", "Anormale"], type: 'checkbox-group' },
@@ -92,7 +92,7 @@ export const PHYSICAL_EXAM_CONFIGS: ClinicalExamConfig[] = [
         sections: [
             {
                 fields: [
-                    { id: 'ta', label: "Tension artérielle (mmHg)", options: [], type: 'input' },
+                    { id: 'ta', label: "Tension artérielle (cmHg)", options: [], type: 'input' },
                     { id: 'puberte', label: "Développement pubertaire", options: ["Normal", "Retard"], type: 'checkbox-group' },
                     { id: 'scoliose', label: "Scoliose", options: ["Normale", "Anormale"], type: 'checkbox-group' },
                     { id: 'vision', label: "Vision", options: ["Normale", "Anormale"], type: 'checkbox-group' },

@@ -3,6 +3,9 @@ import { View, Text, StyleSheet, Pressable, ScrollView, TextInput, Alert } from 
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { getPatientProfile, updateMedicalProfile, saveWeightHistory, saveHTASymptoms, getHTASymptoms, HTASymptomLog, getHTALogs, HTALogEntry } from '../../services/database';
+import { HTAProgramService } from '../../services/HTAProgramService';
+import { HTAMaintenanceService, MaintenanceDayData } from '../../services/HTAMaintenanceService';
+import HTAProgramDailyModal from './HTAProgramDailyModal';
 
 export default function HTASuiviTab() {
     const [symptoms, setSymptoms] = useState<string[]>([]);
@@ -10,11 +13,58 @@ export default function HTASuiviTab() {
     const [htaLogs, setHtaLogs] = useState<HTALogEntry[]>([]);
     const [weight, setWeight] = useState('');
     const [height, setHeight] = useState('');
+    
+    // 90 Day Program State
+    const [programDay, setProgramDay] = useState(1);
+    const [isDailyModalVisible, setIsDailyModalVisible] = useState(false);
+
+    // Maintenance State
+    const [isMaintenanceActive, setIsMaintenanceActive] = useState(false);
+    const [maintenanceDay, setMaintenanceDay] = useState(1);
+    const [cycleCount, setCycleCount] = useState(0);
+    const [maintenanceContent, setMaintenanceContent] = useState<MaintenanceDayData | null>(null);
 
     useEffect(() => {
         loadProfile();
         loadHistory();
+        loadProgramDay();
+        loadMaintenanceState();
     }, []);
+
+    const loadMaintenanceState = async () => {
+        const active = await HTAMaintenanceService.isMaintenanceActive();
+        setIsMaintenanceActive(active);
+        if (active) {
+            const mDay = await HTAMaintenanceService.getMaintenanceDay();
+            const count = await HTAMaintenanceService.getCycleCount();
+            setMaintenanceDay(mDay);
+            setCycleCount(count);
+            setMaintenanceContent(HTAMaintenanceService.getDayContent(mDay));
+        }
+    };
+
+    const loadProgramDay = async () => {
+        const day = await HTAProgramService.getCurrentDay();
+        setProgramDay(day);
+    };
+
+    const handleResetProgram = () => {
+        Alert.alert(
+            "Recommencer le défi ?",
+            "Êtes-vous sûr de vouloir reprendre à zéro ? Toute progression actuelle sera réinitialisée.",
+            [
+                { text: "Annuler", style: "cancel" },
+                { 
+                   text: "Recommencer", 
+                   style: "destructive", 
+                   onPress: async () => { 
+                       await HTAProgramService.resetProgram(); 
+                       await loadProgramDay(); 
+                   } 
+                }
+            ]
+        );
+    };
 
     const loadProfile = async () => {
         const profile = await getPatientProfile();
@@ -58,67 +108,6 @@ export default function HTASuiviTab() {
     return (
         <ScrollView style={styles.container} contentContainerStyle={{ padding: 24, paddingBottom: 40 }} showsVerticalScrollIndicator={false}>
 
-            {/* Weight & BMI Section */}
-            <View style={styles.section}>
-                <View style={styles.sectionHeader}>
-                    <Ionicons name="body" size={24} color="#3B82F6" />
-                    <Text style={styles.sectionTitle}>Poids & IMC</Text>
-                </View>
-                <View style={styles.card}>
-                    <View style={styles.bmiRow}>
-                        <View style={styles.inputGroup}>
-                            <Text style={styles.label}>Poids (kg)</Text>
-                            <TextInput style={styles.input} value={weight} onChangeText={setWeight} onBlur={handleSaveBmi} keyboardType="numeric" placeholder="Poids" />
-                        </View>
-                        <View style={styles.inputGroup}>
-                            <Text style={styles.label}>Taille (cm)</Text>
-                            <TextInput style={styles.input} value={height} onChangeText={setHeight} onBlur={handleSaveBmi} keyboardType="numeric" placeholder="Taille" />
-                        </View>
-                        <View style={styles.bmiDisplay}>
-                            <Text style={styles.bmiValue}>{(!weight || !height || isNaN(Number(bmi))) ? '--' : bmi}</Text>
-                            <Text style={styles.bmiLabel}>IMC</Text>
-                        </View>
-                    </View>
-                </View>
-            </View>
-
-            {/* Symptoms Section */}
-            <View style={styles.section}>
-                <View style={styles.sectionHeader}>
-                    <Ionicons name="warning" size={24} color="#F59E0B" />
-                    <Text style={styles.sectionTitle}>Symptômes d'alerte</Text>
-                </View>
-                <View style={styles.card}>
-                    <Text style={styles.desc}>Si vous ressentez ces symptômes fréquents de l'HTA, notez-les pour votre médecin.</Text>
-                    <View style={styles.chipContainer}>
-                        {commonSymptoms.map(sym => (
-                            <Pressable
-                                key={sym}
-                                style={[styles.chip, symptoms.includes(sym) && styles.chipActive]}
-                                onPress={() => {
-                                    if (symptoms.includes(sym)) setSymptoms(symptoms.filter(s => s !== sym));
-                                    else setSymptoms([...symptoms, sym]);
-                                }}
-                            >
-                                <Text style={[styles.chipText, symptoms.includes(sym) && styles.chipTextActive]}>{sym}</Text>
-                            </Pressable>
-                        ))}
-                    </View>
-
-                    <Pressable style={styles.saveBtn} onPress={async () => {
-                        if (symptoms.length > 0) {
-                            await saveHTASymptoms(symptoms);
-                            setSymptoms([]);
-                            loadHistory();
-                            Alert.alert('Succès', 'Votre bilan a été enregistré.');
-                        } else {
-                            Alert.alert('Attention', 'Veuillez sélectionner au moins un symptôme.');
-                        }
-                    }}>
-                        <Text style={styles.saveBtnText}>Enregistrer le bilan</Text>
-                    </Pressable>
-                </View>
-            </View>
 
             {/* Trend Chart Section */}
             <View style={styles.section}>
@@ -130,9 +119,9 @@ export default function HTASuiviTab() {
                     <Text style={styles.desc}>Vos 20 dernières mesures systoliques.</Text>
 
                     <View style={styles.chartContainer}>
-                        {/* Threshold Line at SYS 135 */}
-                        <View style={styles.thresholdLine} />
-                        <Text style={styles.thresholdText}>135 (Max)</Text>
+                        {/* Threshold Line at SYS 12.0 (Objectif TA 12/8) */}
+                        <View style={[styles.thresholdLine, { top: '60%' }]} />
+                        <Text style={[styles.thresholdText, { top: '52%' }]}>12.0 (Objectif)</Text>
 
                         <View style={styles.barsArea}>
                             {htaLogs.length === 0 ? (
@@ -142,14 +131,14 @@ export default function HTASuiviTab() {
                                     // Map SYS 90-180 to 10%-100% height approx
                                     const sys = log.systolique || 120;
                                     const heightPct = Math.min(100, Math.max(10, ((sys - 80) / 100) * 100));
-                                    const isOverThresh = sys > 135;
+                                    const isOverThresh = sys > 120;
                                     return (
                                         <View key={log.id || i} style={styles.barWrapper}>
                                             <View style={[
                                                 styles.bar,
                                                 { height: `${heightPct}%`, backgroundColor: isOverThresh ? '#EF4444' : '#3B82F6' }
                                             ]} />
-                                            <Text style={styles.barLabel}>{sys}</Text>
+                                            <Text style={styles.barLabel}>{sys / 10}</Text>
                                         </View>
                                     );
                                 })
@@ -181,6 +170,18 @@ export default function HTASuiviTab() {
                 </View>
             )}
 
+            <HTAProgramDailyModal
+                visible={isDailyModalVisible}
+                onClose={() => setIsDailyModalVisible(false)}
+                onDayCompleted={(newDay) => {
+                    if (isMaintenanceActive) {
+                        loadMaintenanceState();
+                    } else {
+                        setProgramDay(newDay);
+                    }
+                    Alert.alert('Félicitations !', 'Vous avez terminé cette journée de suivi. Continuez vos efforts !');
+                }}
+            />
         </ScrollView>
     );
 }

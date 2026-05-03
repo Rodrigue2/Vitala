@@ -26,6 +26,7 @@ import {
 } from '../services/database';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { BlurView } from 'expo-blur';
+import { useOverlay } from '../context/OverlayContext';
 
 
 const { width } = Dimensions.get('window');
@@ -108,6 +109,7 @@ const EMERGENCY_SIGNS = [
 
 export default function GrossesseScreen() {
   const navigation = useNavigation<any>();
+  const { showQuickNav } = useOverlay();
 
   // Etat
   const [week, setWeek] = useState<number>(18);
@@ -231,7 +233,8 @@ export default function GrossesseScreen() {
         setAppointments(rdv.map(r => ({
           id: r.id!,
           date: r.date_heure,
-          note: r.motif || 'Rendez-vous'
+          note: r.motif || 'Rendez-vous',
+          statut: r.statut
         })));
       }
     } catch (e) {
@@ -432,7 +435,8 @@ export default function GrossesseScreen() {
     setAppointments(rdv.map(r => ({
       id: r.id!,
       date: r.date_heure,
-      note: r.motif || 'Rendez-vous'
+      note: r.motif || 'Rendez-vous',
+      statut: r.statut
     })));
 
     setNewApptDate('');
@@ -653,7 +657,7 @@ export default function GrossesseScreen() {
                     <Ionicons name="arrow-forward" size={18} color="#FFF" />
                   </Pressable>
 
-                  <Pressable onPress={() => setSetupStep(0)} style={styles.setupBackBtn}>
+                  <Pressable onPress={() => { setSetupStep(0); showQuickNav(); }} style={styles.setupBackBtn}>
                     <Ionicons name="arrow-back" size={16} color="#64748B" />
                     <Text style={styles.setupBackText}>Choisir un autre objectif</Text>
                   </Pressable>
@@ -1012,7 +1016,7 @@ export default function GrossesseScreen() {
               </View>
 
               <Pressable
-                onPress={() => { setActiveMode('none'); setSetupStep(0); }}
+                onPress={() => { setActiveMode('none'); setSetupStep(0); showQuickNav(); }}
                 style={[styles.changeModeFullBtn, { marginTop: 30, marginBottom: 40 }]}
               >
                 <Ionicons name="options-outline" size={20} color="#64748B" />
@@ -1152,6 +1156,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingVertical: 10,
     marginBottom: 24,
+    marginTop: Platform.OS === 'android' ? 40 : 10,
   },
   headerTitle: {
     fontSize: 18,

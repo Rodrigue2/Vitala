@@ -1,7 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { View, Text, StyleSheet, Pressable, ScrollView, Dimensions, Modal, TouchableOpacity } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useNavigation, useIsFocused } from '@react-navigation/native';
+import { useNavigation, useIsFocused, useFocusEffect, useRoute } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { getHTALogs, getHTAProfil, HTALogEntry } from '../services/database';
@@ -10,23 +10,48 @@ import HTAMesuresScreen from './HTAMesuresScreen';
 import HTAFraminghamScreen from './HTAFraminghamScreen';
 import HTASuiviTab from '../components/hta/HTASuiviTab';
 import HTAMedicationsTab from '../components/hta/HTAMedicationsTab';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { HealthTestReminder } from '../components/HealthTestReminder';
 
 const { width } = Dimensions.get('window');
 
 export default function HTAPreventionScreen() {
     const navigation = useNavigation<any>();
+    const route = useRoute<any>();
     const isFocused = useIsFocused();
     const [latestLog, setLatestLog] = useState<HTALogEntry | null>(null);
-    const [status, setStatus] = useState('Normale');
+    const [status, setStatus] = useState('Excellente');
     const [riskCategory, setRiskCategory] = useState<string | null>(null);
 
     const [activeModal, setActiveModal] = useState<'mesures' | 'framingham' | 'suivi' | 'meds' | null>(null);
+    const [showReminder, setShowReminder] = useState(false);
+
+    useFocusEffect(
+        useCallback(() => {
+            const timer = setTimeout(async () => {
+                const score = await AsyncStorage.getItem('health_score');
+                if (!score || score === '0') {
+                    setShowReminder(true);
+                } else {
+                    setShowReminder(false);
+                }
+            }, 2000);
+            return () => clearTimeout(timer);
+        }, [])
+    );
 
     useEffect(() => {
         if (isFocused && !activeModal) {
             loadSummaryData();
+            
+            // Handle deep links / initial actions
+            if (route.params?.initialAction === 'framingham') {
+                setActiveModal('framingham');
+                // Optional: clear params to prevent re-opening on refocus if not desired
+                navigation.setParams({ initialAction: null });
+            }
         }
-    }, [isFocused, activeModal]);
+    }, [isFocused, activeModal, route.params]);
 
     const loadSummaryData = async () => {
         const sqlLogs = await getHTALogs();
@@ -42,36 +67,44 @@ export default function HTAPreventionScreen() {
     };
 
     const updateClassification = (s: number, d: number) => {
-        if (s >= 180 || d >= 110) setStatus('Urgence'); // Grade 3 / Crisis
-        else if (s >= 140 || d >= 90) setStatus('HTA suspectée'); // Grade 1 & 2
-        else setStatus('Normale');
+        if (s >= 180) setStatus('Urgence');
+        else if (s >= 160 || d >= 100) setStatus('Élevée');
+        else if (s >= 120 || d >= 80) setStatus('HTA suspectée');
+        else setStatus('Excellente');
     };
 
     const getStatusColor = () => {
         switch (status) {
-            case 'Urgence': return '#EF4444'; // Red
-            case 'HTA suspectée': return '#F59E0B'; // Orange
-            case 'Normale': return '#10B981'; // Green
+            case 'Urgence': return '#EF4444';
+            case 'Élevée': return '#F97316';
+            case 'HTA suspectée': return '#3B82F6';
+            case 'Excellente': return '#10B981';
             default: return '#10B981';
         }
     };
 
     const getPathwayAdvice = () => {
         if (status === 'Urgence') return {
-            title: "URGENCE MÉDICALE",
-            desc: "Tension très élevée. Consultez immédiatement un médecin ou appelez les urgences.",
+            title: "🚨 Urgence médicale",
+            desc: "Votre tension est critique. Consultez immédiatement.",
             color: '#EF4444',
             icon: 'alert-circle'
         };
-        if (status === 'HTA suspectée') return {
-            title: "Consultation Recommandée",
-            desc: "Votre tension est au-dessus des normes (≥140/90). Un avis médical est nécessaire.",
-            color: '#F59E0B',
+        if (status === 'Élevée') return {
+            title: "⚠️ Consultation recommandée",
+            desc: "Votre tension est élevée (>=160/100). Un suivi médical strict est requis.",
+            color: '#F97316',
             icon: 'warning'
         };
+        if (status === 'HTA suspectée') return {
+            title: "✅ Retour à l'équilibre recommandé",
+            desc: "Votre tension est à surveiller. Le programme Vitala peut vous aider.",
+            color: '#3B82F6',
+            icon: 'medical'
+        };
         return {
-            title: "Tension Contrôlée",
-            desc: "Bravo ! Votre tension est dans les objectifs. Continuez vos bonnes habitudes.",
+            title: "Tension excellente",
+            desc: "Bravo ! Continuez vos bonnes habitudes pour rester sous 12/8.",
             color: '#10B981',
             icon: 'checkmark-circle'
         };
@@ -109,8 +142,8 @@ export default function HTAPreventionScreen() {
                         <View style={styles.lastBP}>
                             <Text style={styles.lastBPLabel}>Dernière moyenne :</Text>
                             <Text style={styles.lastBPValue}>
-                                {latestLog ? `${latestLog.systolique}/${latestLog.diastolique}` : '--/--'}
-                                <Text style={styles.unit}> mmHg</Text>
+                                {latestLog ? `${latestLog.systolique / 10}/${latestLog.diastolique / 10}` : '--/--'}
+                                <Text style={styles.unit}> cmHg</Text>
                             </Text>
                         </View>
                     </LinearGradient>
@@ -128,14 +161,46 @@ export default function HTAPreventionScreen() {
                         </View>
                         <Text style={styles.adviceDesc}>{advice.desc}</Text>
                         
-                        {status !== 'Normale' && (
-                            <TouchableOpacity 
-                                style={[styles.rdvBtn, { backgroundColor: advice.color, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', padding: 12, borderRadius: 12, marginTop: 12, gap: 8 }]}
-                                onPress={() => navigation.navigate('ConsultationCategorie', { category: 'cardiologue' })}
-                            >
-                                <Text style={{ color: '#fff', fontSize: 16, fontWeight: '800' }}>Prendre RDV</Text>
-                                <Ionicons name="arrow-forward" size={18} color="#fff" />
-                            </TouchableOpacity>
+                        {status !== 'Excellente' && (
+                            <View style={{ gap: 10, marginTop: 12 }}>
+                                {status === 'HTA suspectée' ? (
+                                    <>
+                                        <TouchableOpacity 
+                                            style={[styles.rdvBtn, { backgroundColor: advice.color, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', padding: 14, borderRadius: 12, gap: 8 }]}
+                                            onPress={() => navigation.navigate('EquilibreDashboard')}
+                                        >
+                                            <Ionicons name="fitness" size={20} color="#fff" />
+                                            <Text style={{ color: '#fff', fontSize: 16, fontWeight: '800' }}>Retour à l'équilibre</Text>
+                                        </TouchableOpacity>
+
+                                        <TouchableOpacity 
+                                            style={{ borderColor: advice.color, borderWidth: 2, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', padding: 14, borderRadius: 12, gap: 8 }}
+                                            onPress={() => navigation.navigate('ConsultationCategorie', { category: 'cardiologue' })}
+                                        >
+                                            <Ionicons name="videocam" size={18} color={advice.color} />
+                                            <Text style={{ color: advice.color, fontSize: 16, fontWeight: '800' }}>Téléconsultation/RDV</Text>
+                                        </TouchableOpacity>
+                                    </>
+                                ) : (
+                                    <>
+                                        <TouchableOpacity 
+                                            style={[styles.rdvBtn, { backgroundColor: advice.color, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', padding: 14, borderRadius: 12, gap: 8 }]}
+                                            onPress={() => navigation.navigate('ConsultationCategorie', { category: 'cardiologue' })}
+                                        >
+                                            <Ionicons name="videocam" size={20} color="#fff" />
+                                            <Text style={{ color: '#fff', fontSize: 16, fontWeight: '800' }}>Téléconsultation/RDV</Text>
+                                        </TouchableOpacity>
+
+                                        <TouchableOpacity 
+                                            style={{ borderColor: advice.color, borderWidth: 2, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', padding: 14, borderRadius: 12, gap: 8 }}
+                                            onPress={() => status === 'Urgence' ? navigation.navigate('Destress') : navigation.navigate('EquilibreDashboard')}
+                                        >
+                                            <Ionicons name={status === 'Urgence' ? 'leaf' : 'fitness'} size={18} color={advice.color} />
+                                            <Text style={{ color: advice.color, fontSize: 16, fontWeight: '800' }}>{status === 'Urgence' ? 'Destresser' : "Retour à l'équilibre"}</Text>
+                                        </TouchableOpacity>
+                                    </>
+                                )}
+                            </View>
                         )}
                     </LinearGradient>
                 </View>
@@ -168,7 +233,7 @@ export default function HTAPreventionScreen() {
                         <View style={[styles.iconCircle, { backgroundColor: '#FEE2E2' }]}>
                             <Ionicons name="analytics" size={32} color="#DC2626" />
                         </View>
-                        <Text style={styles.actionLabel}>Risque Cardio</Text>
+                        <Text style={styles.actionLabel}>Risque Cardio{"\n"}en 2 min</Text>
                     </Pressable>
 
                     <Pressable
@@ -178,7 +243,7 @@ export default function HTAPreventionScreen() {
                         <View style={[styles.iconCircle, { backgroundColor: '#DCFCE7' }]}>
                             <Ionicons name="fitness" size={32} color="#16A34A" />
                         </View>
-                        <Text style={styles.actionLabel}>Suivi Global</Text>
+                        <Text style={styles.actionLabel}>Tendance</Text>
                     </Pressable>
 
                     <Pressable
@@ -209,7 +274,7 @@ export default function HTAPreventionScreen() {
                         <Pressable onPress={() => setActiveModal(null)} style={styles.backBtn}>
                             <Ionicons name="close" size={24} color="#1E293B" />
                         </Pressable>
-                        <Text style={styles.headerTitle}>Suivi Global</Text>
+                        <Text style={styles.headerTitle}>Tendance</Text>
                         <View style={{ width: 44 }} />
                     </View>
                     <HTASuiviTab />
@@ -228,6 +293,15 @@ export default function HTAPreventionScreen() {
                     <HTAMedicationsTab />
                 </SafeAreaView>
             </Modal>
+
+            <HealthTestReminder 
+                visible={showReminder}
+                onClose={() => setShowReminder(false)}
+                onConfirm={() => {
+                    setShowReminder(false);
+                    navigation.navigate('Home', { triggerHealthTest: true });
+                }}
+            />
         </SafeAreaView >
     );
 }

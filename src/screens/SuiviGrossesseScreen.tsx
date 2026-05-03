@@ -205,8 +205,8 @@ export default function SuiviGrossesseScreen() {
         const existing = cpns.find(c => c.semaine === OMS_CPN_WEEKS[index]);
         if (existing) {
             setCpnPoids(existing.poids?.toString() || '');
-            setCpnTaSys(existing.ta_systolique?.toString() || '');
-            setCpnTaDia(existing.ta_diastolique?.toString() || '');
+            setCpnTaSys(existing.ta_systolique ? (existing.ta_systolique / 10).toString() : '');
+            setCpnTaDia(existing.ta_diastolique ? (existing.ta_diastolique / 10).toString() : '');
             setCpnHu(existing.hauteur_uterine?.toString() || '');
             setCpnMouvements(existing.mouvements_foetaux || '');
             setCpnProteinurie(existing.proteinurie || '');
@@ -227,8 +227,10 @@ export default function SuiviGrossesseScreen() {
         const week = OMS_CPN_WEEKS[activeCpnIndex];
 
         let score = 0;
-        const sys = parseInt(cpnTaSys) || 0;
-        const dia = parseInt(cpnTaDia) || 0;
+        const sysVal = parseFloat(cpnTaSys.replace(',', '.')) || 0;
+        const diaVal = parseFloat(cpnTaDia.replace(',', '.')) || 0;
+        const sys = Math.round(sysVal * 10);
+        const dia = Math.round(diaVal * 10);
 
         if (sys >= 140 || dia >= 90) score += 3;
         if (cpnProteinurie.toLowerCase().includes('oui') || cpnProteinurie.includes('+')) score += 3;
@@ -787,10 +789,10 @@ export default function SuiviGrossesseScreen() {
                                 editable={false}
                             />
 
-                            <Text style={styles.label}>Tension Artérielle (Systolique / Diastolique)</Text>
+                            <Text style={styles.label}>Tension Artérielle (Systolique / Diastolique) en cmHg</Text>
                             <View style={{ flexDirection: 'row', gap: 10 }}>
-                                <TextInput style={[styles.input, { flex: 1 }]} placeholder="Sys (ex: 120)" keyboardType="numeric" value={cpnTaSys} onChangeText={setCpnTaSys} />
-                                <TextInput style={[styles.input, { flex: 1 }]} placeholder="Dia (ex: 80)" keyboardType="numeric" value={cpnTaDia} onChangeText={setCpnTaDia} />
+                                <TextInput style={[styles.input, { flex: 1 }]} placeholder="ex: 12" keyboardType="numeric" value={cpnTaSys} onChangeText={setCpnTaSys} />
+                                <TextInput style={[styles.input, { flex: 1 }]} placeholder="ex: 8" keyboardType="numeric" value={cpnTaDia} onChangeText={setCpnTaDia} />
                             </View>
 
                             <Text style={styles.label}>Hauteur Utérine (cm)</Text>

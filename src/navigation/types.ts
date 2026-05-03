@@ -3,7 +3,7 @@ export type ConsultationCategory = 'generaliste' | 'gynecologue' | 'pediatrie' |
 
 export type RootStackParamList = {
   InteractiveOnboarding: undefined;
-  Home: undefined; // Anciennement Home1 (Premium Dashboard)
+  Home: { triggerHealthTest?: boolean } | undefined; // Anciennement Home1 (Premium Dashboard)
   Notification: undefined;
   Plan: undefined;
   Signup: undefined;
@@ -17,28 +17,50 @@ export type RootStackParamList = {
   HistoriqueRendezVous: { items?: Array<{ id: number; date: string; note: string }> };
   DetailRendezVous: { id: number; date: string; note?: string };
   Antecedent: undefined;
-  Consultation: undefined;
-  ConsultationCategorie: { category: ConsultationCategory };
+  BodyPartSelection: undefined;
+  SymptomSelection: { bodyPartId: string; bodyPartLabel: string };
+  Consultation: { triageResult?: any };
+  ConsultationMotif: { category: ConsultationCategory };
+  ConsultationCategorie: { category: ConsultationCategory; motif?: string };
+  HospitalMap: undefined;
   ConsultationSearch: {
     category: ConsultationCategory;
     dateKey: string;
     hour: string;
-    doctor?: { name: string; specialty: string; image?: number };
+    doctor?: { nom: string; prenom: string; specialite: string; clinique?: string; note?: number; recommandations?: number; image_uri?: string };
+    motif?: string;
+    withRadar?: boolean;
   };
+
   ConsultationCall: {
     category: ConsultationCategory;
     dateKey: string;
     hour: string;
-    doctor: { name: string; specialty: string; image?: number };
+    doctor: { nom: string; prenom: string; specialite: string; note?: number; recommandations?: number; image_uri?: string };
   };
   ConsultationBooking: {
-    doctor: { name: string; specialty: string; image?: number };
+    doctor: { nom: string; prenom: string; specialite: string; note?: number; recommandations?: number; image_uri?: string };
     category: ConsultationCategory;
+    motif?: string;
   };
+
   Pharmacie: undefined;
+  MedicamentSearch: undefined;
   Pass: undefined;
   DetailOrdonnance: { id: number };
   Deposit: undefined;
+  DocumentGallery: { documentType: 'ordonnance' | 'insurance_card', mode?: 'view' | 'select', ordonnanceId?: string | number };
+  PharmacySelection: { ordonnanceId: string | number, insuranceId?: string };
+  PharmacyOrderTracking: { 
+    ordonnanceId: string | number; 
+    pharmacyId: number; 
+    pharmacyName: string; 
+    pharmacyLocation?: string; 
+    pharmacyAddress?: string;
+    pharmacyLat?: number;
+    pharmacyLon?: number;
+    insuranceId?: string; 
+  };
   Ordonnance: undefined;
   Conversation: { initialQuestion?: string; initialResponse?: string } | undefined;
   Vaccin: undefined;
@@ -56,6 +78,12 @@ export type RootStackParamList = {
   HTAFramingham: undefined;
   HTASuivi: undefined;
   HTAMedications: undefined;
+  ProstatePrevention: undefined;
+  ProstateAssessment: undefined;
+  ProstateRecommendations: undefined;
+  ProstatePlan: undefined;
+  ProstateTracking: undefined;
+  PsychologyAssessment: undefined;
   Constantes: undefined;
   Activite: undefined;
   Onboarding: undefined;
@@ -66,4 +94,19 @@ export type RootStackParamList = {
   Privacy: undefined;
   AuthSelection: undefined;
   Login: undefined;
+  MealEvaluation: undefined;
+  AlphaVitality: undefined;
+  FAQ: undefined;
+  Destress: undefined;
+  RelaxationExercise: { type: string; title: string };
+  EquilibreDashboard: undefined;
+  PsychologySevenDay: undefined;
+  MedicalFolderHub: undefined;
+  DiseaseRisk: undefined;
+  VitaliaPrograms: undefined;
+  PsychologyProgramsHub: undefined;
+  AllServicesHub: undefined;
+  PsychologyFourteenDay: undefined;
+  PsychologyThirtyDay: undefined;
 };
+

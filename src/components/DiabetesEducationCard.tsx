@@ -174,6 +174,8 @@ export default function DiabetesEducationCard({ profile, lastValue, lastMoment }
                    advice.title.includes("Alerte Critique") ||
                    advice.title.includes("Hyperglycémie importante");
 
+    const isNonDiabeticAlert = profile === 'none' && lastValue !== undefined && lastValue >= 1.1;
+
     return (
         <LinearGradient
             colors={advice.colors}
@@ -184,7 +186,7 @@ export default function DiabetesEducationCard({ profile, lastValue, lastMoment }
                 <Text style={[styles.title, { color: advice.textColor }]}>{advice.title}</Text>
             </View>
 
-            {showRDV && (
+            {!isNonDiabeticAlert && showRDV && (
                 <TouchableOpacity
                     style={[styles.rdvBtn, { backgroundColor: advice.textColor }]}
                     onPress={() => navigation.navigate('ConsultationCategorie', { category: 'diabetologue' })}
@@ -192,6 +194,46 @@ export default function DiabetesEducationCard({ profile, lastValue, lastMoment }
                     <Text style={styles.rdvBtnText}>Prendre RDV</Text>
                     <Ionicons name="calendar-outline" size={18} color="#FFF" />
                 </TouchableOpacity>
+            )}
+
+            {isNonDiabeticAlert && lastValue >= 1.1 && lastValue <= 2.0 && (
+                <View style={{ gap: 10, marginBottom: 12 }}>
+                    <TouchableOpacity
+                        style={[styles.rdvBtn, { backgroundColor: 'transparent', borderWidth: 2, borderColor: advice.textColor, marginBottom: 0, elevation: 0, shadowOpacity: 0 }]}
+                        onPress={() => navigation.navigate('EquilibreDashboard')}
+                    >
+                        <Text style={[styles.rdvBtnText, { color: advice.textColor }]}>Retour à l'équilibre</Text>
+                        <Ionicons name="fitness" size={18} color={advice.textColor} />
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                        style={[styles.rdvBtn, { backgroundColor: advice.textColor, marginBottom: 0 }]}
+                        onPress={() => navigation.navigate('ConsultationCategorie', { category: 'diabetologue' })}
+                    >
+                        <Text style={styles.rdvBtnText}>Téléconsultation</Text>
+                        <Ionicons name="videocam-outline" size={18} color="#FFF" />
+                    </TouchableOpacity>
+                </View>
+            )}
+
+            {isNonDiabeticAlert && lastValue > 2.0 && (
+                <View style={{ gap: 10, marginBottom: 12 }}>
+                    <TouchableOpacity
+                        style={[styles.rdvBtn, { backgroundColor: advice.textColor, marginBottom: 0 }]}
+                        onPress={() => navigation.navigate('ConsultationCategorie', { category: 'diabetologue' })}
+                    >
+                        <Text style={styles.rdvBtnText}>Téléconsultation</Text>
+                        <Ionicons name="videocam-outline" size={18} color="#FFF" />
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                        style={[styles.rdvBtn, { backgroundColor: 'transparent', borderWidth: 2, borderColor: advice.textColor, marginBottom: 0, elevation: 0, shadowOpacity: 0 }]}
+                        onPress={() => navigation.navigate('ConsultationCategorie', { category: 'diabetologue' })}
+                    >
+                        <Text style={[styles.rdvBtnText, { color: advice.textColor }]}>RDV en clinique</Text>
+                        <Ionicons name="business" size={18} color={advice.textColor} />
+                    </TouchableOpacity>
+                </View>
             )}
 
             <Text style={[styles.text, { color: advice.textColor }]}>

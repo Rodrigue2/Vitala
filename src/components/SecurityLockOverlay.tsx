@@ -34,11 +34,27 @@ export const SecurityLockOverlay = ({ currentRouteName }: { currentRouteName?: s
         checkSecurity();
 
         const subscription = AppState.addEventListener('change', nextAppState => {
+            if (nextAppState === 'background' || nextAppState === 'inactive') {
+                SecurityService.onBackground();
+            }
+
             if (
                 appState.current.match(/inactive|background/) &&
                 nextAppState === 'active'
             ) {
-                checkSecurity();
+                const duration = SecurityService.getBackgroundDurationInSeconds();
+                console.log(`🛡️ [SECURITY] App returned to active after ${duration.toFixed(1)}s`);
+                
+                // Si on a été dehors moins de 60s, on ignore le verrouillage
+                if (duration > 60) {
+                    checkSecurity();
+                } else {
+                    console.log('🛡️ [SECURITY] Grace period active (<60s), skipping lock.');
+                    // On vérifie quand même si on doit reset le skipNextLock au cas où
+                    SecurityService.shouldSkipAndReset();
+                }
+
+                SecurityService.clearBackgroundTimestamp();
             }
             appState.current = nextAppState;
         });

@@ -1,31 +1,122 @@
 from fastapi import FastAPI, Request, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 import aiohttp
 import asyncio
 import uvicorn
 import os
+import sqlite3
+import datetime
+from typing import List, Optional
 from dotenv import load_dotenv
 
 # Charger les variables d'environnement
 load_dotenv()
 
-# --- CONFIGURATION DES MODÈLES ---
-HUGGING_FACE_TOKEN = os.getenv("HF_TOKEN") or os.getenv("HUGGINGFACE_API_KEY") # Supporte les deux noms
+# --- CONFIGURATION DATABASE (CLINIQUES & RDV) ---
+DB_PATH = "vitala_booking.db"
 
-CRITICAL_MODELS = [
-    {"name": "Llama-3.2-3B", "url": "https://api-inference.huggingface.co/models/meta-llama/Llama-3.2-3B-Instruct"},
-    {"name": "Llama-3.1-8B", "url": "https://api-inference.huggingface.co/models/meta-llama/Meta-Llama-3.1-8B-Instruct"},
-    {"name": "Mistral-v0.2", "url": "https://api-inference.huggingface.co/models/mistralai/Mistral-7B-Instruct-v0.2"}
-]
+def init_db():
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    
+    # Tables
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS clinics (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            nom TEXT NOT NULL,
+            lat REAL,
+            lng REAL
+        )
+    """)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS doctors (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            clinic_id INTEGER,
+            specialite TEXT,
+            actif INTEGER DEFAULT 1,
+            FOREIGN KEY(clinic_id) REFERENCES clinics(id)
+        )
+    """)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS slots (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            doctor_id INTEGER,
+            date TEXT, -- YYYY-MM-DD
+            heure TEXT, -- HH:MM
+            disponible INTEGER DEFAULT 1,
+            FOREIGN KEY(doctor_id) REFERENCES doctors(id)
+        )
+    """)
+    
+    # Index
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_slots_date_dispo ON slots(date, disponible)")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_doctors_specialite ON doctors(specialite)")
+    
+    # Seed data if empty
+    cursor.execute("SELECT COUNT(*) FROM clinics")
+    if cursor.fetchone()[0] == 0:
+        clinics_data = [
+            ("Polyclinique PISAM", 5.3312, -3.9945),
+            ("Clinique Farah", 5.3025, -3.9854),
+            ("Polyclinique Indénié", 5.3347, -4.0189),
+            ("Hôtel Dieu", 5.3189, -4.0056)
+        ]
+        cursor.executemany("INSERT INTO clinics (nom, lat, lng) VALUES (?, ?, ?)", clinics_data)
+        
+        # Add doctors for each specialty in each clinic
+        specialties = ["generaliste", "pediatrie", "gynecologue", "cardiologue", "dentiste", "dermatologie"]
+        for clinic_id in range(1, 5):
+            for spec in specialties:
+                cursor.execute("INSERT INTO doctors (clinic_id, specialite) VALUES (?, ?)", (clinic_id, spec))
+                doc_id = cursor.lastrowid
+                
+                # Add 10 slots for the next 7 days for each doctor
+                base_date = datetime.date.today()
+                for i in range(7):
+                    day = base_date + datetime.timedelta(days=i)
+                    day_str = day.strftime("%Y-%m-%d")
+                    for hour in range(8, 17):
+                        if hour == 12: continue # Lunch
+                        for minute in [0, 20, 40]:
+                            time_str = f"{hour:02}:{minute:02}"
+                            cursor.execute(
+                                "INSERT INTO slots (doctor_id, date, heure, disponible) VALUES (?, ?, ?, ?)",
+                                (doc_id, day_str, time_str, 1)
+                            )
+                            
+    conn.commit()
+    conn.close()
 
-LIGHT_MODEL_URL = "https://api-inference.huggingface.co/models/HuggingFaceH4/zephyr-7b-beta"
-# Fallbacks supplémentaires
-FALLBACK_MODELS = [
-    {"name": "Phi-3.5", "url": "https://api-inference.huggingface.co/models/microsoft/Phi-3.5-mini-instruct"},
-    {"name": "Gemma-2", "url": "https://api-inference.huggingface.co/models/google/gemma-2-2b-it"}
-]
+init_db()
 
-HEADERS = {"Authorization": f"Bearer {HUGGING_FACE_TOKEN}"}
+# --- MODÈLES Pydantic ---
+class SearchRequest(BaseModel):
+    date: str
+    specialite: str
+    user_lat: float
+    user_lng: float
+
+class LockRequest(BaseModel):
+    slot_id: int
+
+# --- SCORING INTELLIGENT ---
+def calcul_distance(lat1, lng1, lat2, lng2):
+    # Formule euclidienne demandée (formule Haversine pourrait être meilleure pour GPS réel)
+    return ((lat1 - lat2)**2 + (lng1 - lng2)**2) ** 0.5
+
+def compute_score(clinic, user_lat, user_lng):
+    distance = calcul_distance(user_lat, user_lng, clinic["lat"], clinic["lng"])
+    nb_slots = clinic["nb_slots"]
+    diversity = clinic["diversity"]
+    
+    # Formule du scoring
+    score = (
+        (nb_slots * 3)        # dispo = très important
+        + (diversity * 2)     # matin + aprem
+        - (distance * 1.5)    # proximité
+    )
+    return score
 
 # --- CACHE DES RÉPONSES ---
 CACHE = {}
@@ -135,10 +226,126 @@ Dr Esdras:"""
 # --- INITIALISATION API ---
 app = FastAPI(title="Dr. Esdras API", version="1.0")
 
+# --- CONFIGURATION CORS ---
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"], # En production, spécifier les origines exactes
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
 @app.post("/dr-esdras")
 async def dr_esdras_endpoint(request: UserRequest):
     response = await ask_dr_esdras(request.question, request.context)
     return {"response": response}
+
+# --- ENDPOINTS RÉSERVATION ---
+@app.post("/cliniques/search")
+async def search_cliniques(request: SearchRequest):
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    cursor = conn.cursor()
+    
+    # Requête SQL (Aggregation)
+    # Adapté pour SQLite : strftime('%H', s.heure) au lieu de EXTRACT
+    query = """
+    SELECT 
+        c.id,
+        c.nom,
+        c.lat,
+        c.lng,
+        COUNT(s.id) AS nb_slots,
+        MIN(s.heure) AS prochain_slot,
+        COUNT(DISTINCT CASE 
+            WHEN CAST(strftime('%H', s.heure) AS INTEGER) < 12 THEN 'matin'
+            ELSE 'aprem'
+        END) AS diversity
+    FROM clinics c
+    JOIN doctors d ON d.clinic_id = c.id
+    JOIN slots s ON s.doctor_id = d.id
+    WHERE 
+        s.date = :date
+        AND s.disponible = 1
+        AND d.specialite = :specialite
+        AND d.actif = 1
+    GROUP BY c.id
+    HAVING COUNT(s.id) >= 2;
+    """
+    
+    try:
+        cursor.execute(query, {"date": request.date, "specialite": request.specialite})
+        rows = cursor.fetchall()
+        
+        final = []
+        for r in rows:
+            clinic_data = dict(r)
+            score = compute_score(clinic_data, request.user_lat, request.user_lng)
+            
+            # Badge Bonus
+            badge = None
+            if clinic_data["nb_slots"] > 5:
+                badge = "🔥 Disponible"
+            elif clinic_data["prochain_slot"] and clinic_data["prochain_slot"] < "10:00": # Exemple temporel simplifié
+                badge = "⚡ Rapide"
+                
+            final.append({
+                "clinic_id": clinic_data["id"],
+                "nom": clinic_data["nom"],
+                "distance": round(calcul_distance(request.user_lat, request.user_lng, clinic_data["lat"], clinic_data["lng"]), 2),
+                "nb_slots": clinic_data["nb_slots"],
+                "prochain_slot": clinic_data["prochain_slot"],
+                "score": round(score, 2),
+                "badge": badge
+            })
+            
+        # Tri final
+        final.sort(key=lambda x: x["score"], reverse=True)
+        return final
+    finally:
+        conn.close()
+
+@app.post("/slots/lock")
+async def lock_slot_endpoint(request: LockRequest):
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        cursor = conn.cursor()
+        cursor.execute("BEGIN TRANSACTION")
+        
+        # Check availability (SQLite equivalent of FOR UPDATE is usually IMMEDIATE transaction or separate check)
+        cursor.execute("SELECT disponible FROM slots WHERE id = ?", (request.slot_id,))
+        row = cursor.fetchone()
+        
+        if row and row[0] == 1:
+            cursor.execute("UPDATE slots SET disponible = 0 WHERE id = ?", (request.slot_id,))
+            conn.commit()
+            return {"success": True, "message": "Slot verrouillé"}
+        else:
+            conn.rollback()
+            raise HTTPException(status_code=409, detail="Slot non disponible")
+    except Exception as e:
+        conn.rollback()
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        conn.close()
+
+@app.get("/slots")
+async def get_slots(clinic_id: int, date: str, specialite: str):
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    try:
+        cursor = conn.cursor()
+        query = """
+        SELECT s.id, s.heure 
+        FROM slots s
+        JOIN doctors d ON s.doctor_id = d.id
+        WHERE d.clinic_id = ? AND s.date = ? AND d.specialite = ? AND s.disponible = 1
+        ORDER BY s.heure ASC
+        """
+        cursor.execute(query, (clinic_id, date, specialite))
+        return [dict(r) for r in cursor.fetchall()]
+    finally:
+        conn.close()
 
 # --- LANCEMENT ---
 if __name__ == "__main__":

@@ -4,8 +4,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../navigation/types';
+import { useFocusEffect } from '@react-navigation/native';
 
-import { getActiveDossierCode, getRendezVousByDossier } from '../services/database';
+import { getActiveDossierCode, getRendezVousByDossier, deleteRendezVous } from '../services/database';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'HistoriqueRendezVous'>;
 
@@ -14,26 +15,43 @@ export default function HistoriqueRendezVousScreen({ route, navigation }: Props)
   const [items, setItems] = React.useState<any[]>(propItems || []);
   const [loading, setLoading] = React.useState(!propItems);
 
-  React.useEffect(() => {
-    if (!propItems || propItems.length === 0) {
+  useFocusEffect(
+    React.useCallback(() => {
       loadData();
-    }
-  }, []);
+    }, [])
+  );
 
   const loadData = async () => {
     try {
       const code = await getActiveDossierCode();
       if (code) {
         const data = await getRendezVousByDossier(code);
-        const adapted = data.map((d: any) => ({
-          id: d.id,
-          date: d.date_heure,
-          note: d.motif,
-          clinique: d.nom_clinique || 'En ligne / Autre',
-          type_consultation: d.type_consultation,
-          modalite: d.modalite
-        }));
-        setItems(adapted);
+        const todayStr = new Date().toISOString().split('T')[0];
+        const validAdapted = [];
+
+        for (const d of data) {
+           const timeStr = d.date_heure.includes('T') ? d.date_heure.split('T')[1]?.substring(0, 5) : d.date_heure.split(' ')[1]?.substring(0, 5);
+           const dateStr = d.date_heure.includes('T') ? d.date_heure.split('T')[0] : d.date_heure.split(' ')[0];
+
+           if (dateStr === todayStr && timeStr < "08:00") {
+             // Supprimer les données de test
+             await deleteRendezVous(d.id);
+             continue;
+           }
+
+           validAdapted.push({
+             id: d.id,
+             date: d.date_heure,
+             note: d.motif,
+             clinique: d.nom_clinique || 'En ligne / Autre',
+             type_consultation: d.type_consultation,
+             modalite: d.modalite,
+             nom_agent: d.nom_agent,
+             prenom_agent: d.prenom_agent,
+             statut: d.statut
+           });
+        }
+        setItems(validAdapted);
       }
     } catch (e) {
       console.error(e);
@@ -46,7 +64,20 @@ export default function HistoriqueRendezVousScreen({ route, navigation }: Props)
     if (!s) return new Date();
     return new Date(s.replace(' ', 'T'));
   };
-  const pastSorted = React.useMemo(() => items.slice().sort((a, b) => +parse(b.date) - +parse(a.date)), [items]);
+  const pastSorted = React.useMemo(() => {
+    const now = new Date().getTime();
+    return items.slice().sort((a, b) => {
+      const tA = +parse(a.date);
+      const tB = +parse(b.date);
+      const isAFuture = tA >= now - 60 * 60 * 1000;
+      const isBFuture = tB >= now - 60 * 60 * 1000;
+      
+      if (isAFuture && !isBFuture) return -1;
+      if (!isAFuture && isBFuture) return 1;
+      if (isAFuture && isBFuture) return tA - tB;
+      return tB - tA;
+    });
+  }, [items]);
 
   return (
     <SafeAreaView style={styles.container}>
@@ -64,16 +95,59 @@ export default function HistoriqueRendezVousScreen({ route, navigation }: Props)
           ) : pastSorted.length === 0 ? (
             <Text style={{ textAlign: 'center', padding: 20, color: '#6B7280' }}>Aucun rendez-vous trouvé.</Text>
           ) : (
-            pastSorted.map((a) => (
-              <Pressable key={a.id} style={styles.listItem} onPress={() => navigation.navigate('DetailRendezVous' as any, { id: a.id, date: a.date, note: a.note, clinique: a.clinique, type_consultation: a.type_consultation, modalite: a.modalite })}>
-                <Ionicons name="time-outline" size={20} color="#6B7280" style={{ marginRight: 10 }} />
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.itemTitle}>{a.date}</Text>
-                  {!!a.note && <Text style={styles.itemSub}>{a.note}</Text>}
-                </View>
-                <Ionicons name="chevron-forward" size={20} color="#9CA3AF" />
-              </Pressable>
-            ))
+            pastSorted.map((a) => {
+              const dateObj = parse(a.date);
+              const formattedTime = `${dateObj.getHours().toString().padStart(2, '0')}:${dateObj.getMinutes().toString().padStart(2, '0')}`;
+              const formattedDate = `${dateObj.getDate().toString().padStart(2, '0')}/${(dateObj.getMonth() + 1).toString().padStart(2, '0')}/${dateObj.getFullYear()}`;
+              
+              const isTeleconsultation = a.type_consultation === 'rdv_programme' && a.modalite === 'video';
+              
+              return (
+                <Pressable 
+                  key={a.id} 
+                  style={[styles.listItem, { flexDirection: 'column', alignItems: 'stretch' }]} 
+                  onPress={() => navigation.navigate('DetailRendezVous' as any, { 
+                    id: a.id, date: a.date, note: a.note, clinique: a.clinique, 
+                    type_consultation: a.type_consultation, modalite: a.modalite,
+                    statut: a.statut
+                  })}
+                >
+                  <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                    <Ionicons name="time-outline" size={24} color="#039790" style={{ marginRight: 12 }} />
+                    <View style={{ flex: 1 }}>
+                      {isTeleconsultation && a.nom_agent ? (
+                        <Text style={styles.itemTitle}>Téléconsultation avec Dr {a.nom_agent} à {formattedTime}</Text>
+                      ) : (
+                        <Text style={styles.itemTitle}>{a.date}</Text>
+                      )}
+                      <Text style={styles.itemSub}>{formattedDate} • {a.note || a.clinique}</Text>
+                    </View>
+                    {!isTeleconsultation && <Ionicons name="chevron-forward" size={20} color="#9CA3AF" />}
+                  </View>
+                  
+                  {isTeleconsultation && (
+                    <Pressable 
+                      style={[
+                        styles.commencerBtn, 
+                        { marginTop: 12, marginLeft: 0, justifyContent: 'center' },
+                        a.statut === 'annule' && { backgroundColor: '#9CA3AF' }
+                      ]}
+                      onPress={() => navigation.navigate('DetailRendezVous' as any, { 
+                        id: a.id, date: a.date, note: a.note, clinique: a.clinique, 
+                        type_consultation: a.type_consultation, modalite: a.modalite,
+                        nom_agent: a.nom_agent, prenom_agent: a.prenom_agent,
+                        statut: a.statut
+                      })}
+                    >
+                      <Text style={styles.commencerText}>
+                        {a.statut === 'annule' ? 'Annulé' : 'Voir détails et commencer'}
+                      </Text>
+                      {a.statut !== 'annule' && <Ionicons name="play" size={14} color="#FFF" style={{ marginLeft: 6 }} />}
+                    </Pressable>
+                  )}
+                </Pressable>
+              );
+            })
           )}
         </View>
       </ScrollView>
@@ -111,6 +185,20 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#E5E7EB'
   },
-  itemTitle: { fontSize: 16, fontWeight: '600', color: '#111' },
+  itemTitle: { fontSize: 15, fontWeight: '700', color: '#111', marginBottom: 4 },
   itemSub: { fontSize: 13, color: '#6B7280' },
+  commencerBtn: {
+    backgroundColor: '#039790',
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 8,
+    marginLeft: 8
+  },
+  commencerText: {
+    color: '#FFF',
+    fontSize: 13,
+    fontWeight: '700'
+  }
 });

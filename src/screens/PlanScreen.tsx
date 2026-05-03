@@ -9,7 +9,10 @@ import {
   Alert,
   Switch,
   Platform,
+  Modal,
+  ActivityIndicator,
 } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -140,9 +143,32 @@ const PlanCard = ({ plan, billingCycle, onSubscribe }: { plan: typeof plans[0]; 
 
 const PlanScreen = ({ navigation }: Props) => {
   const [billingCycle, setBillingCycle] = useState<'monthly' | 'sixMonths' | 'yearly'>('sixMonths');
+  const [showPaymentModal, setShowPaymentModal] = useState(false);
+  const [isProcessingPayment, setIsProcessingPayment] = useState(false);
+  const [selectedPlan, setSelectedPlan] = useState<any>(null);
 
   const handleSubscribe = (planName: string) => {
-    Alert.alert('🚀 Excellent choix !', `Vous avez sélectionné le plan ${planName}. La redirection vers le paiement se ferait ici.`);
+    const plan = plans.find(p => p.name === planName);
+    setSelectedPlan(plan);
+    setShowPaymentModal(true);
+  };
+
+  const finalizeSubscription = async () => {
+    setIsProcessingPayment(true);
+    // Simulate payment processing
+    setTimeout(async () => {
+      try {
+        await AsyncStorage.setItem('vitala_plan_activated', 'true');
+        await AsyncStorage.setItem('vitala_selected_plan', selectedPlan?.id || 'basic');
+        setIsProcessingPayment(false);
+        setShowPaymentModal(false);
+        Alert.alert('🎉 Félicitations !', `Votre plan ${selectedPlan?.name} est maintenant activé.`);
+        navigation.navigate('Home');
+      } catch (error) {
+        console.error('Error saving subscription:', error);
+        setIsProcessingPayment(false);
+      }
+    }, 2000);
   };
 
   return (
@@ -162,13 +188,6 @@ const PlanScreen = ({ navigation }: Props) => {
           {/* Toggle Monthly/6-Months/Yearly */}
           <View style={styles.cycleSelector}>
             <Pressable 
-              onPress={() => setBillingCycle('monthly')}
-              style={[styles.cycleBtn, billingCycle === 'monthly' && styles.cycleBtnActive]}
-            >
-              <Text style={[styles.cycleBtnText, billingCycle === 'monthly' && styles.cycleBtnTextActive]}>1 Mois</Text>
-            </Pressable>
-            
-            <Pressable 
               onPress={() => setBillingCycle('sixMonths')}
               style={[styles.cycleBtn, billingCycle === 'sixMonths' && styles.cycleBtnActive]}
             >
@@ -176,6 +195,13 @@ const PlanScreen = ({ navigation }: Props) => {
               <View style={styles.cycleBadge}><Text style={styles.cycleBadgeText}>SAVE</Text></View>
             </Pressable>
 
+            <Pressable 
+              onPress={() => setBillingCycle('monthly')}
+              style={[styles.cycleBtn, billingCycle === 'monthly' && styles.cycleBtnActive]}
+            >
+              <Text style={[styles.cycleBtnText, billingCycle === 'monthly' && styles.cycleBtnTextActive]}>1 Mois</Text>
+            </Pressable>
+            
             <Pressable 
               onPress={() => setBillingCycle('yearly')}
               style={[styles.cycleBtn, billingCycle === 'yearly' && styles.cycleBtnActive]}
@@ -201,6 +227,62 @@ const PlanScreen = ({ navigation }: Props) => {
           </Text>
 
         </ScrollView>
+
+        {/* Payment Modal */}
+        <Modal
+          visible={showPaymentModal}
+          transparent={true}
+          animationType="slide"
+          onRequestClose={() => !isProcessingPayment && setShowPaymentModal(false)}
+        >
+          <View style={styles.modalOverlay}>
+            <View style={styles.paymentModalContent}>
+              <View style={styles.paymentModalHeader}>
+                <Text style={styles.paymentModalTitle}>Moyen de paiement</Text>
+                <Pressable onPress={() => !isProcessingPayment && setShowPaymentModal(false)} style={styles.closeModalBtn}>
+                  <Ionicons name="close" size={24} color="#64748B" />
+                </Pressable>
+              </View>
+              
+              <Text style={styles.paymentAmountTitle}>Montant à payer</Text>
+              <Text style={styles.paymentAmount}>
+                {selectedPlan ? (
+                  billingCycle === 'yearly' ? selectedPlan.priceYearly : 
+                  billingCycle === 'sixMonths' ? selectedPlan.priceSixMonths : 
+                  selectedPlan.priceMonthly
+                ) : '--'}
+              </Text>
+
+              {isProcessingPayment ? (
+                <View style={styles.processingPayment}>
+                  <ActivityIndicator size="large" color="#039790" />
+                  <Text style={styles.processingText}>Paiement en cours...</Text>
+                </View>
+              ) : (
+                <View style={styles.paymentOptionsGrid}>
+                  {[
+                    { id: 'wave', name: 'Wave', color: '#1B4DFF', icon: 'cash-outline' },
+                    { id: 'orange', name: 'Orange Money', color: '#FF7900', icon: 'cash-outline' },
+                    { id: 'momo', name: 'MTN MoMo', color: '#FFCC00', icon: 'cash-outline' },
+                    { id: 'moov', name: 'Moov Money', color: '#005D99', icon: 'cash-outline' },
+                    { id: 'visa', name: 'Carte Visa', color: '#1A1F71', icon: 'card-outline' },
+                  ].map((option) => (
+                    <Pressable
+                      key={option.id}
+                      style={[styles.paymentOption, { borderColor: option.color }]}
+                      onPress={finalizeSubscription}
+                    >
+                      <View style={[styles.paymentIconWrap, { backgroundColor: option.color + '22' }]}>
+                        <Ionicons name={option.icon as any} size={24} color={option.color} />
+                      </View>
+                      <Text style={[styles.paymentOptionText, { color: option.color }]}>{option.name}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+              )}
+            </View>
+          </View>
+        </Modal>
 
         {/* Bottom Navigation */}
         <View style={styles.bottomNav}>
@@ -433,4 +515,18 @@ const styles = StyleSheet.create({
     color: '#6B7280',
     marginTop: 4,
   },
+  // Payment Modal
+  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
+  paymentModalContent: { backgroundColor: '#FFF', borderTopLeftRadius: 32, borderTopRightRadius: 32, padding: 24, paddingBottom: 40 },
+  paymentModalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 },
+  paymentModalTitle: { fontSize: 18, fontWeight: '800', color: '#0F172A' },
+  closeModalBtn: { width: 40, height: 40, borderRadius: 20, backgroundColor: '#F1F5F9', alignItems: 'center', justifyContent: 'center' },
+  paymentAmountTitle: { fontSize: 14, color: '#64748B', textAlign: 'center', fontWeight: '600' },
+  paymentAmount: { fontSize: 28, color: '#034b42', textAlign: 'center', fontWeight: '900', marginVertical: 8, marginBottom: 24 },
+  paymentOptionsGrid: { gap: 12 },
+  paymentOption: { flexDirection: 'row', alignItems: 'center', padding: 16, borderRadius: 16, borderWidth: 1.5, backgroundColor: '#FAFAFA' },
+  paymentIconWrap: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center', marginRight: 16 },
+  paymentOptionText: { fontSize: 16, fontWeight: '700' },
+  processingPayment: { alignItems: 'center', justifyContent: 'center', paddingVertical: 40 },
+  processingText: { marginTop: 16, fontSize: 16, color: '#039790', fontWeight: '600' },
 });

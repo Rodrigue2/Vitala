@@ -16,7 +16,7 @@ import { FraminghamService, FraminghamParams } from '../services/FraminghamServi
 export default function HTAMesuresScreen({ onClose }: { onClose?: () => void }) {
     const navigation = useNavigation<any>();
     const [logs, setLogs] = useState<HTALogEntry[]>([]);
-    const [status, setStatus] = useState('Normale');
+    const [status, setStatus] = useState('Excellente');
     const [riskCategory, setRiskCategory] = useState<string | null>(null);
 
     // Modal state
@@ -63,8 +63,18 @@ export default function HTAMesuresScreen({ onClose }: { onClose?: () => void }) 
             return;
         }
 
-        const avgSys = Math.round((parseInt(sys1) + parseInt(sys2)) / 2);
-        const avgDia = Math.round((parseInt(dia1) + parseInt(dia2)) / 2);
+        const sys1Val = parseFloat(sys1.replace(',', '.'));
+        const dia1Val = parseFloat(dia1.replace(',', '.'));
+        const sys2Val = parseFloat(sys2.replace(',', '.'));
+        const dia2Val = parseFloat(dia2.replace(',', '.'));
+
+        if (isNaN(sys1Val) || isNaN(dia1Val) || isNaN(sys2Val) || isNaN(dia2Val)) {
+            Alert.alert("Erreur", "Valeurs invalides. Entrez des nombres comme 12 ou 12.5");
+            return;
+        }
+
+        const avgSys = Math.round(((sys1Val + sys2Val) / 2) * 10);
+        const avgDia = Math.round(((dia1Val + dia2Val) / 2) * 10);
 
         await saveHTALog({
             systolique: avgSys,
@@ -84,35 +94,35 @@ export default function HTAMesuresScreen({ onClose }: { onClose?: () => void }) 
     };
 
     const updateClassification = (s: number, d: number) => {
-        if (s >= 180 || d >= 110) setStatus('Urgence');
-        else if (s >= 140 || d >= 90) setStatus('HTA suspecte');
-        else if (s >= 120 || d >= 80) setStatus('Pré-HTA');
-        else setStatus('Normale');
+        if (s >= 180) setStatus('Urgence');
+        else if (s >= 160 || d >= 100) setStatus('Élevée');
+        else if (s >= 120 || d >= 80) setStatus('HTA suspectée');
+        else setStatus('Excellente');
     };
 
     const getStatusColor = () => {
         switch (status) {
             case 'Urgence': return '#EF4444';
-            case 'HTA suspecte': return '#F59E0B';
-            case 'Pré-HTA': return '#3B82F6';
-            case 'Normale': return '#10B981';
+            case 'Élevée': return '#F97316';
+            case 'HTA suspectée': return '#3B82F6';
+            case 'Excellente': return '#10B981';
             default: return '#64748B';
         }
     };
 
-    // Placeholder for 'advice' content
+    // Advice recommendations based on Objetivo TA 12/8
     const advice = {
-        desc: "Votre tension artérielle est normale. Continuez vos bonnes habitudes !",
+        desc: "Tension excellente",
         color: "#10B981"
     };
     if (status === 'Urgence') {
-        advice.desc = "Votre tension est très élevée. Consultez un médecin en urgence.";
+        advice.desc = "🚨 Urgence médicale";
         advice.color = "#EF4444";
-    } else if (status === 'HTA suspecte') {
-        advice.desc = "Votre tension est élevée. Il est recommandé de consulter un médecin.";
-        advice.color = "#F59E0B";
-    } else if (status === 'Pré-HTA') {
-        advice.desc = "Votre tension est à surveiller. Parlez-en à votre médecin.";
+    } else if (status === 'Élevée') {
+        advice.desc = "⚠️ Consultation recommandée";
+        advice.color = "#F97316";
+    } else if (status === 'HTA suspectée') {
+        advice.desc = "✅ Objectif TA 12/8 recommandé";
         advice.color = "#3B82F6";
     }
 
@@ -158,7 +168,7 @@ export default function HTAMesuresScreen({ onClose }: { onClose?: () => void }) 
                                 <Text style={styles.inputLabel}>SYS</Text>
                                 <TextInput
                                     style={[styles.bpInput, { backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E2E8F0' }]}
-                                    placeholder="120"
+                                    placeholder="12"
                                     keyboardType="numeric"
                                     value={sys1}
                                     onChangeText={setSys1}
@@ -168,7 +178,7 @@ export default function HTAMesuresScreen({ onClose }: { onClose?: () => void }) 
                                 <Text style={styles.inputLabel}>DIA</Text>
                                 <TextInput
                                     style={[styles.bpInput, { backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E2E8F0' }]}
-                                    placeholder="80"
+                                    placeholder="8"
                                     keyboardType="numeric"
                                     value={dia1}
                                     onChangeText={setDia1}
@@ -184,7 +194,7 @@ export default function HTAMesuresScreen({ onClose }: { onClose?: () => void }) 
                                 <Text style={styles.inputLabel}>SYS</Text>
                                 <TextInput
                                     style={[styles.bpInput, { backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E2E8F0' }]}
-                                    placeholder="120"
+                                    placeholder="12"
                                     keyboardType="numeric"
                                     value={sys2}
                                     onChangeText={setSys2}
@@ -194,7 +204,7 @@ export default function HTAMesuresScreen({ onClose }: { onClose?: () => void }) 
                                 <Text style={styles.inputLabel}>DIA</Text>
                                 <TextInput
                                     style={[styles.bpInput, { backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E2E8F0' }]}
-                                    placeholder="80"
+                                    placeholder="8"
                                     keyboardType="numeric"
                                     value={dia2}
                                     onChangeText={setDia2}
@@ -237,19 +247,7 @@ export default function HTAMesuresScreen({ onClose }: { onClose?: () => void }) 
                     </LinearGradient>
                 </View>
 
-                {status !== 'Normale' && (
-                    <View style={[styles.formCard, { marginTop: 0, paddingTop: 20 }]}>
-                        <Text style={styles.adviceDesc}>{advice.desc}</Text>
 
-                        <TouchableOpacity
-                            style={[styles.rdvBtn, { backgroundColor: advice.color, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', padding: 12, borderRadius: 12, marginTop: 12, gap: 8 }]}
-                            onPress={() => navigation.navigate('ConsultationCategorie', { category: 'cardiologue' })}
-                        >
-                            <Text style={{ color: '#fff', fontSize: 16, fontWeight: '800' }}>Prendre RDV</Text>
-                            <Ionicons name="arrow-forward" size={18} color="#fff" />
-                        </TouchableOpacity>
-                    </View>
-                )}
 
                 {/* History */}
                 <View style={styles.sectionHeader}>
@@ -258,7 +256,7 @@ export default function HTAMesuresScreen({ onClose }: { onClose?: () => void }) 
 
                 <View style={styles.logList}>
                     {logs.slice(0, 5).map(log => {
-                        const isHigh = log.systolique >= 140 || log.diastolique >= 90;
+                        const isHigh = log.systolique >= 120 || log.diastolique >= 80;
                         const statusColor = isHigh ? '#EF4444' : '#10B981';
                         return (
                             <View key={log.id} style={styles.logItem}>
@@ -278,13 +276,13 @@ export default function HTAMesuresScreen({ onClose }: { onClose?: () => void }) 
                                     </Text>
                                 </View>
                                 <View style={styles.logValues}>
-                                    <Text style={styles.logSys}>{log.systolique}</Text>
-                                    <Text style={styles.logDia}>/{log.diastolique}</Text>
-                                    <Text style={styles.unit}> mmHg</Text>
+                                    <Text style={styles.logSys}>{log.systolique / 10}</Text>
+                                    <Text style={styles.logDia}>/{log.diastolique / 10}</Text>
+                                    <Text style={styles.unit}> cmHg</Text>
                                 </View>
                                 <View style={[styles.logStatus, { backgroundColor: statusColor + '15' }]}>
                                     <Text style={[styles.logStatusText, { color: statusColor }]}>
-                                        {isHigh ? 'Élevée' : 'Normale'}
+                                        {isHigh ? 'Élevée' : 'Excellente'}
                                     </Text>
                                 </View>
                             </View>

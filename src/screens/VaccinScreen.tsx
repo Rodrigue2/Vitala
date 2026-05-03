@@ -16,6 +16,7 @@ import DateTimePicker from '@react-native-community/datetimepicker';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { useOverlay } from '../context/OverlayContext';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../navigation/types';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -68,6 +69,7 @@ const formatDate = (dateStr: string) => {
 type Props = NativeStackScreenProps<RootStackParamList, 'Vaccin'> & { isEmbedded?: boolean };
 
 const VaccinScreen = ({ navigation, isEmbedded = false }: any) => {
+  const { showQuickNav } = useOverlay();
   const [selectedTab, setSelectedTab] = useState<'completed' | 'upcoming'>('completed');
   const [medicalMode, setMedicalMode] = useState<'vaccin' | 'sante'>('vaccin');
   const [showAddModal, setShowAddModal] = useState(false);
@@ -408,7 +410,7 @@ const VaccinScreen = ({ navigation, isEmbedded = false }: any) => {
         {
           text: 'Supprimer', style: 'destructive', onPress: async () => {
             await deleteEnfant(enfant.id);
-            if (selectedEnfant?.id === enfant.id) setSelectedEnfant(null);
+            if (selectedEnfant?.id === enfant.id) { setSelectedEnfant(null); showQuickNav(); }
             loadEnfants();
           }
         }
@@ -1303,7 +1305,7 @@ const VaccinScreen = ({ navigation, isEmbedded = false }: any) => {
   const renderExamensPediatriques = () => (
     <View style={{ flex: 1, backgroundColor: '#FFF' }}>
       <View style={{ padding: 20, borderBottomWidth: 1, borderBottomColor: '#F1F5F9', flexDirection: 'row', alignItems: 'center' }}>
-        <Pressable onPress={() => setChildSection(null)}>
+        <Pressable onPress={() => { setChildSection(null); showQuickNav(); }}>
           <Ionicons name="arrow-back" size={24} color="#0F172A" />
         </Pressable>
         <Text style={{ fontSize: 18, fontWeight: '800', marginLeft: 15, color: '#0F172A' }}>Examens Pédiatriques</Text>
@@ -1377,7 +1379,7 @@ const VaccinScreen = ({ navigation, isEmbedded = false }: any) => {
     return (
       <View style={{ flex: 1, backgroundColor: '#F8FAFC' }}>
         <View style={{ padding: 20, backgroundColor: '#FFF', borderBottomLeftRadius: 30, borderBottomRightRadius: 30, shadowColor: '#000', shadowOpacity: 0.05, shadowRadius: 10, elevation: 5 }}>
-          <Pressable onPress={() => setChildSection(null)} style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 20 }}>
+          <Pressable onPress={() => { setChildSection(null); showQuickNav(); }} style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 20 }}>
             <Ionicons name="arrow-back" size={24} color="#0F172A" />
             <Text style={{ fontSize: 18, fontWeight: '900', marginLeft: 12, color: '#0F172A' }}>Croissance et biométrie</Text>
           </Pressable>
@@ -1500,7 +1502,7 @@ const VaccinScreen = ({ navigation, isEmbedded = false }: any) => {
     return (
       <View style={{ flex: 1, backgroundColor: '#F8FAFC' }}>
         <View style={{ padding: 20, backgroundColor: '#FFF', borderBottomLeftRadius: 30, borderBottomRightRadius: 30 }}>
-          <Pressable onPress={() => setChildSection(null)} style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 20 }}>
+          <Pressable onPress={() => { setChildSection(null); showQuickNav(); }} style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 20 }}>
             <Ionicons name="arrow-back" size={24} color="#0F172A" />
             <Text style={{ fontSize: 18, fontWeight: '800', marginLeft: 12, color: '#0F172A' }}>Santé physique</Text>
           </Pressable>
@@ -1660,7 +1662,7 @@ const VaccinScreen = ({ navigation, isEmbedded = false }: any) => {
     return (
       <View style={{ flex: 1, backgroundColor: '#F8FAFC' }}>
         <View style={{ padding: 20, backgroundColor: '#FFF', borderBottomLeftRadius: 30, borderBottomRightRadius: 30 }}>
-          <Pressable onPress={() => setChildSection(null)} style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 20 }}>
+          <Pressable onPress={() => { setChildSection(null); showQuickNav(); }} style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 20 }}>
             <Ionicons name="arrow-back" size={24} color="#0F172A" />
             <Text style={{ fontSize: 18, fontWeight: '800', marginLeft: 12, color: '#0F172A' }}>Développement et santé mentale</Text>
           </Pressable>
@@ -1771,7 +1773,7 @@ const VaccinScreen = ({ navigation, isEmbedded = false }: any) => {
     return (
       <View style={{ flex: 1, backgroundColor: '#F8FAFC' }}>
         <View style={{ padding: 20, backgroundColor: '#FFF', borderBottomLeftRadius: 30, borderBottomRightRadius: 30 }}>
-          <Pressable onPress={() => setChildSection(null)} style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 20 }}>
+          <Pressable onPress={() => { setChildSection(null); showQuickNav(); }} style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 20 }}>
             <Ionicons name="arrow-back" size={24} color="#0F172A" />
             <Text style={{ fontSize: 18, fontWeight: '800', marginLeft: 12, color: '#0F172A' }}>Nutrition et hygiène</Text>
           </Pressable>
@@ -1863,7 +1865,7 @@ const VaccinScreen = ({ navigation, isEmbedded = false }: any) => {
   const renderBilanSynthese = () => (
     <View style={{ flex: 1, backgroundColor: '#F8FAFC' }}>
       <View style={{ padding: 20, backgroundColor: '#FFF', borderBottomLeftRadius: 30, borderBottomRightRadius: 30 }}>
-        <Pressable onPress={() => setChildSection(null)} style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 20 }}>
+        <Pressable onPress={() => { setChildSection(null); showQuickNav(); }} style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 20 }}>
           <Ionicons name="arrow-back" size={24} color="#0F172A" />
           <Text style={{ fontSize: 18, fontWeight: '800', marginLeft: 12, color: '#0F172A' }}>Bilan du pédiatre</Text>
         </Pressable>
@@ -1974,7 +1976,7 @@ const VaccinScreen = ({ navigation, isEmbedded = false }: any) => {
               style={{ padding: 20, borderRadius: 24, marginBottom: 24, borderBottomWidth: 2, borderBottomColor: secondaryColor + '20' }}
             >
               <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                <Pressable onPress={() => setChildSection(null)} style={{ marginRight: 16 }}>
+                <Pressable onPress={() => { setChildSection(null); showQuickNav(); }} style={{ marginRight: 16 }}>
                   <Ionicons name="arrow-back-circle" size={40} color={secondaryColor} />
                 </Pressable>
                 <View>
@@ -2085,7 +2087,7 @@ const VaccinScreen = ({ navigation, isEmbedded = false }: any) => {
               <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                   <Pressable
-                    onPress={() => setChildSection(null)}
+                    onPress={() => { setChildSection(null); showQuickNav(); }}
                     style={{
                       width: 45,
                       height: 45,
@@ -2441,8 +2443,10 @@ const VaccinScreen = ({ navigation, isEmbedded = false }: any) => {
             <Pressable onPress={() => {
               if (childSection) {
                 setChildSection(null);
+                showQuickNav();
               } else if (selectedEnfant) {
                 setSelectedEnfant(null);
+                showQuickNav();
               } else {
                 navigation.goBack();
               }

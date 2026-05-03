@@ -547,6 +547,40 @@ const NonDiabeticFlow = ({ onClose }: { onClose: () => void }) => {
                                     tempResult?.score! < 15 ? "Risque modéré. Un test de glycémie annuel est conseillé." :
                                         "Risque élevé. Nous vous conseillons d'en parler à votre médecin prochainement."}
                         </Text>
+
+                        {tempResult && tempResult.score >= 12 && (
+                            <View style={styles.premiumCtaCard}>
+                                <LinearGradient
+                                    colors={tempResult.score < 15 ? ['#F59E0B', '#D97706'] : ['#EF4444', '#DC2626']}
+                                    style={styles.premiumCtaGradient}
+                                >
+                                    <View style={styles.premiumCtaContent}>
+                                        <View style={styles.premiumCtaIconWrap}>
+                                            <Ionicons name="sparkles" size={24} color="#FFF" />
+                                        </View>
+                                        <View style={{ flex: 1 }}>
+                                            <Text style={styles.premiumCtaTitle}>RETOUR À L'ÉQUILIBRE</Text>
+                                            <Text style={styles.premiumCtaDesc}>
+                                                La régularisation du métabolisme est la première voie pour éviter le diabète avec notre programme équilibre
+                                            </Text>
+                                        </View>
+                                    </View>
+                                    <Pressable 
+                                        style={styles.premiumCtaBtn}
+                                        onPress={() => {
+                                            onClose();
+                                            navigation.navigate('EquilibreDashboard');
+                                        }}
+                                    >
+                                        <Text style={[styles.premiumCtaBtnText, { color: tempResult.score < 15 ? '#F59E0B' : '#EF4444' }]}>Lancer le programme</Text>
+                                        <Ionicons name="arrow-forward" size={18} color={tempResult.score < 15 ? '#F59E0B' : '#EF4444'} />
+                                    </Pressable>
+                                </LinearGradient>
+                            </View>
+                        )}
+
+
+
                         <Pressable style={styles.qNextBtn} onPress={resetTest}>
                             <Text style={styles.qNextText}>Recommencer</Text>
                         </Pressable>
@@ -600,6 +634,36 @@ const NonDiabeticFlow = ({ onClose }: { onClose: () => void }) => {
                                 lastResult.score < 15 ? "Risque modéré. Un contrôle annuel est préconisé." :
                                     "Risque élevé. Vigilance accrue et avis médical suggéré."}
                     </Text>
+
+                    {lastResult.score >= 12 && (
+                        <View style={[styles.premiumCtaCard, { marginTop: 16 }]}>
+                            <LinearGradient
+                                colors={lastResult.score < 15 ? ['#F59E0B', '#D97706'] : ['#EF4444', '#DC2626']}
+                                style={[styles.premiumCtaGradient, { padding: 16 }]}
+                            >
+                                <View style={[styles.premiumCtaContent, { marginBottom: 12 }]}>
+                                    <View style={[styles.premiumCtaIconWrap, { width: 36, height: 36, borderRadius: 12 }]}>
+                                        <Ionicons name="sparkles" size={18} color="#FFF" />
+                                    </View>
+                                    <View style={{ flex: 1 }}>
+                                        <Text style={[styles.premiumCtaTitle, { fontSize: 10 }]}>RETOUR À L'ÉQUILIBRE</Text>
+                                        <Text style={[styles.premiumCtaDesc, { fontSize: 12, lineHeight: 18 }]}>
+                                            La régularisation du métabolisme est la première voie pour éviter le diabète avec notre programme équilibre
+                                        </Text>
+                                    </View>
+                                </View>
+                                <Pressable 
+                                    style={[styles.premiumCtaBtn, { paddingVertical: 8, borderRadius: 10 }]}
+                                    onPress={() => navigation.navigate('EquilibreDashboard')}
+                                >
+                                    <Text style={[styles.premiumCtaBtnText, { fontSize: 13, color: lastResult.score < 15 ? '#F59E0B' : '#EF4444' }]}>Lancer le programme</Text>
+                                    <Ionicons name="arrow-forward" size={16} color={lastResult.score < 15 ? '#F59E0B' : '#EF4444'} />
+                                </Pressable>
+                            </LinearGradient>
+                        </View>
+                    )}
+
+
 
                     {/* Follow-up activation removed for moderate/high risk as requested */}
                     {/* 
@@ -810,5 +874,62 @@ const styles = StyleSheet.create({
         color: '#FFF',
         fontWeight: '900',
         fontSize: 14
+    },
+    premiumCtaCard: {
+        width: '100%',
+        marginTop: 20,
+        borderRadius: 24,
+        overflow: 'hidden',
+        elevation: 8,
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.2,
+        shadowRadius: 12,
+    },
+    premiumCtaGradient: {
+        padding: 20,
+    },
+    premiumCtaContent: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 16,
+        marginBottom: 16,
+    },
+    premiumCtaIconWrap: {
+        width: 48,
+        height: 48,
+        borderRadius: 16,
+        backgroundColor: 'rgba(255,255,255,0.2)',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    premiumCtaTitle: {
+        fontSize: 12,
+        fontWeight: '900',
+        color: 'rgba(255,255,255,0.8)',
+        letterSpacing: 1.5,
+        marginBottom: 4,
+    },
+    premiumCtaDesc: {
+        fontSize: 14,
+        fontWeight: '700',
+        color: '#FFF',
+        lineHeight: 20,
+    },
+    premiumCtaBtn: {
+        backgroundColor: '#FFF',
+        paddingVertical: 12,
+        paddingHorizontal: 20,
+        borderRadius: 14,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+    },
+    premiumCtaBtnText: {
+        fontSize: 14,
+        fontWeight: '900',
     }
 });
+
+

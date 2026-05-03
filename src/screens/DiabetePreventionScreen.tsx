@@ -1,10 +1,11 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { View, Text, StyleSheet, ScrollView, Pressable, Modal, TextInput, Switch, Alert, Dimensions, KeyboardAvoidingView, Platform, TouchableWithoutFeedback, Keyboard, Animated, TouchableOpacity } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useFocusEffect, useRoute } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { HealthTestReminder } from '../components/HealthTestReminder';
 import {
     saveGlucoseLogFull,
     getGlucoseLogs,
@@ -129,6 +130,7 @@ const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 export default function DiabetePreventionScreen() {
     const navigation = useNavigation<any>();
+    const route = useRoute<any>();
     const [logs, setLogs] = useState<GlucoseLog[]>([]);
     const [profile, setProfile] = useState<DiabeteProfile>('none');
     const [insulinLogs, setInsulinLogs] = useState<InsulinLog[]>([]);
@@ -137,8 +139,23 @@ export default function DiabetePreventionScreen() {
     const [targetMoment, setTargetMoment] = useState<'jeun' | 'apres_repas'>('jeun');
     const [findriscResult, setFindriscResult] = useState<{ score: number, interpretation: string } | null>(null);
     const [acknowledgedAlertLogId, setAcknowledgedAlertLogId] = useState<string | null>(null);
+    const [showReminder, setShowReminder] = useState(false);
 
     const blinkAnim = useRef(new Animated.Value(0)).current;
+
+    useFocusEffect(
+        useCallback(() => {
+            const timer = setTimeout(async () => {
+                const score = await AsyncStorage.getItem('health_score');
+                if (!score || score === '0') {
+                    setShowReminder(true);
+                } else {
+                    setShowReminder(false);
+                }
+            }, 2000);
+            return () => clearTimeout(timer);
+        }, [])
+    );
 
     useEffect(() => {
         const lastLog = logs.find(l => l.value !== undefined && l.value !== null);
@@ -186,7 +203,12 @@ export default function DiabetePreventionScreen() {
 
     useEffect(() => {
         loadData();
-    }, []);
+        
+        if (route.params?.initialAction === 'hba1c') {
+            setActiveModal('hba1c');
+            navigation.setParams({ initialAction: null });
+        }
+    }, [route.params]);
 
     const loadData = async () => {
         const sqlLogs = await getGlucoseLogs();
@@ -400,7 +422,7 @@ export default function DiabetePreventionScreen() {
                                 </View>
 
                                 {profile === 'none' && findriscResult && (
-                                    <View style={{ marginBottom: 4, paddingBottom: 6, borderBottomWidth: 1, borderBottomColor: 'rgba(0,0,0,0.05)', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                                    <View style={{ marginBottom: 4, paddingBottom: 6, borderBottomWidth: 1, borderBottomColor: 'rgba(0,0,0,0.05)', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap' }}>
                                         <Text style={{ fontSize: 11, fontWeight: '800', color: '#64748B', textTransform: 'uppercase', letterSpacing: 1 }}>
                                             Risque Diabète :
                                         </Text>
@@ -411,8 +433,32 @@ export default function DiabetePreventionScreen() {
                                         }}>
                                             {findriscResult.interpretation}
                                         </Text>
+                                        {findriscResult.score >= 12 && (
+                                            <Pressable 
+                                                style={{ width: '100%', marginTop: 8 }}
+                                                onPress={() => navigation.navigate('EquilibreDashboard')}
+                                            >
+                                                <LinearGradient
+                                                    colors={findriscResult.score < 15 ? ['#F59E0B', '#D97706'] : ['#EF4444', '#DC2626']}
+                                                    style={{ padding: 12, borderRadius: 12, flexDirection: 'row', alignItems: 'center', gap: 10 }}
+                                                >
+                                                    <View style={{ width: 32, height: 32, borderRadius: 10, backgroundColor: 'rgba(255,255,255,0.2)', alignItems: 'center', justifyContent: 'center' }}>
+                                                        <Ionicons name="sparkles" size={16} color="#FFF" />
+                                                    </View>
+                                                    <View style={{ flex: 1 }}>
+                                                        <Text style={{ fontSize: 9, fontWeight: '900', color: 'rgba(255,255,255,0.8)', letterSpacing: 1 }}>RETOUR À L'ÉQUILIBRE</Text>
+                                                        <Text style={{ fontSize: 11, fontWeight: '700', color: '#FFF', lineHeight: 14 }}>
+                                                            Régulons votre métabolisme maintenant
+                                                        </Text>
+                                                    </View>
+                                                    <Ionicons name="chevron-forward" size={18} color="#FFF" />
+                                                </LinearGradient>
+                                            </Pressable>
+                                        )}
                                     </View>
                                 )}
+
+
 
                                 <View style={styles.lastLog}>
                                     <Text style={[styles.lastLogLabel, { color: sColor + 'CC' }]}>
@@ -519,7 +565,7 @@ export default function DiabetePreventionScreen() {
                             <Ionicons name="analytics" size={32} color="#DC2626" />
                         </View>
                         <Text style={styles.actionLabel}>
-                            {profile === 'none' ? 'Risque diabète' : 'Risque hypo/hyper'}
+                            {profile === 'none' ? 'Risque diabète\nen 2 min' : 'Risque hypo/hyper'}
                         </Text>
                     </AnimatedPressable>
 
@@ -660,6 +706,15 @@ export default function DiabetePreventionScreen() {
                 visible={activeModal === 'carnet_rapport'}
                 profile={profile}
                 onClose={() => setActiveModal(null)}
+            />
+
+            <HealthTestReminder 
+                visible={showReminder}
+                onClose={() => setShowReminder(false)}
+                onConfirm={() => {
+                    setShowReminder(false);
+                    navigation.navigate('Home', { triggerHealthTest: true });
+                }}
             />
         </SafeAreaView >
     );

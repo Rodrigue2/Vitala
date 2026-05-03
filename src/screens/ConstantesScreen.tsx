@@ -30,13 +30,13 @@ const ConstantesScreen = ({ navigation }: any) => {
         {
             id: 'tension',
             title: 'Tension',
-            value: '120/80',
-            unit: 'mmHg',
+            value: '12/8',
+            unit: 'cmHg',
             change: 'Stable',
             status: 'normal',
             icon: 'heart-circle-outline',
             color: ['#60A5FA', '#2563EB'],
-            history: [118, 122, 119, 121, 120], // Systolic only for simple chart
+            history: [11.8, 12.2, 11.9, 12.1, 12.0], // Systolic only for simple chart
             lastUpdate: 'Hier',
         },
         {

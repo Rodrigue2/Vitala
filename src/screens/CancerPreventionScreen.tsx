@@ -1,11 +1,12 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { View, Text, StyleSheet, ScrollView, Pressable, Dimensions, Animated, TouchableOpacity, Alert, TextInput, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useFocusEffect, useRoute } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { saveBreastExamEntry, saveRendezVous, getActiveDossierCode } from '../services/database';
+import { HealthTestReminder } from '../components/HealthTestReminder';
 
 const { width } = Dimensions.get('window');
 
@@ -27,10 +28,33 @@ const PREDEFINED_OBSERVATIONS = [
 
 export default function CancerPreventionScreen() {
     const navigation = useNavigation<any>();
+    const route = useRoute<any>();
     const [currentStep, setCurrentStep] = useState<FlowStep>('dashboard');
     const [cycleType, setCycleType] = useState<null | 'regular' | 'irregular'>(null);
     const [reminderDay, setReminderDay] = useState<number>(new Date().getDate());
     const [journalNote, setJournalNote] = useState('');
+    const [showReminder, setShowReminder] = useState(false);
+
+    useFocusEffect(
+        React.useCallback(() => {
+            const timer = setTimeout(async () => {
+                const score = await AsyncStorage.getItem('health_score');
+                if (!score || score === '0') {
+                    setShowReminder(true);
+                } else {
+                    setShowReminder(false);
+                }
+            }, 2000);
+            return () => clearTimeout(timer);
+        }, [])
+    );
+    
+    useEffect(() => {
+        if (route.params?.initialAction === 'assessment') {
+            setCurrentStep('step1');
+            navigation.setParams({ initialAction: null });
+        }
+    }, [route.params]);
 
     // Checklists
     const [check1, setCheck1] = useState({
@@ -778,6 +802,15 @@ export default function CancerPreventionScreen() {
                 {currentStep === 'journal' && renderJournal()}
                 {currentStep === 'confirmation' && renderConfirmation()}
             </View>
+
+            <HealthTestReminder 
+                visible={showReminder}
+                onClose={() => setShowReminder(false)}
+                onConfirm={() => {
+                    setShowReminder(false);
+                    navigation.navigate('Home', { triggerHealthTest: true });
+                }}
+            />
         </SafeAreaView>
     );
 }

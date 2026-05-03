@@ -130,8 +130,8 @@ export const BILAN_SECTIONS: BilanSection[] = [
         title: 'Constantes vitales',
         emoji: '🔵',
         fields: [
-            { key: 'tension_systolique', label: 'Tension systolique', unit: 'mmHg' },
-            { key: 'tension_diastolique', label: 'Tension diastolique', unit: 'mmHg' },
+            { key: 'tension_systolique', label: 'Tension systolique', unit: 'cmHg' },
+            { key: 'tension_diastolique', label: 'Tension diastolique', unit: 'cmHg' },
             { key: 'frequence_cardiaque', label: 'Fréquence cardiaque', unit: 'bpm' },
             { key: 'saturation_o2', label: 'Saturation O₂', unit: '%' },
             { key: 'poids', label: 'Poids', unit: 'kg' },

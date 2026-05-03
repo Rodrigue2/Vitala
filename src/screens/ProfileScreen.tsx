@@ -17,6 +17,7 @@ import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../navigation/types';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getPatientProfile, updateMedicalProfile } from '../services/database';
+import { calculateIMC } from '../utils/growthMath';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Profile'>;
 
@@ -50,6 +51,68 @@ const InfoItem = ({ icon, label, value, color, isEditing, editData, setEditData,
             );
         }
 
+        if (field === 'age') {
+            // Extract D/M/Y from date_de_naissance or calculate from age
+            const dob = editData.date_de_naissance || '';
+            let d = '', m = '', y = '';
+            if (dob.includes('-')) {
+                const parts = dob.split('-');
+                y = parts[0];
+                m = parts[1];
+                d = parts[2]?.split(' ')[0] || '';
+            }
+
+            const updateDob = (newD: string, newM: string, newY: string) => {
+                const formattedD = newD.padStart(2, '0');
+                const formattedM = newM.padStart(2, '0');
+                const newDob = `${newY}-${formattedM}-${formattedD}`;
+                setEditData({ ...editData, date_de_naissance: newDob, tempDay: newD, tempMonth: newM, tempYear: newY });
+            };
+
+            const currentD = editData.tempDay !== undefined ? editData.tempDay : d;
+            const currentM = editData.tempMonth !== undefined ? editData.tempMonth : m;
+            const currentY = editData.tempYear !== undefined ? editData.tempYear : y;
+
+            return (
+                <View style={styles.infoItem}>
+                    <View style={[styles.infoIcon, { backgroundColor: color + '15' }]}>
+                        <Ionicons name={icon} size={20} color={color} />
+                    </View>
+                    <View style={styles.infoContent}>
+                        <Text style={styles.infoLabel}>{label} (JJ / MM / AAAA)</Text>
+                        <View style={styles.dateInputRow}>
+                            <TextInput
+                                style={styles.dateInput}
+                                value={currentD}
+                                onChangeText={(val) => updateDob(val.slice(0, 2), currentM, currentY)}
+                                placeholder="JJ"
+                                keyboardType="numeric"
+                                maxLength={2}
+                            />
+                            <Text style={styles.dateSeparator}>/</Text>
+                            <TextInput
+                                style={styles.dateInput}
+                                value={currentM}
+                                onChangeText={(val) => updateDob(currentD, val.slice(0, 2), currentY)}
+                                placeholder="MM"
+                                keyboardType="numeric"
+                                maxLength={2}
+                            />
+                            <Text style={styles.dateSeparator}>/</Text>
+                            <TextInput
+                                style={[styles.dateInput, { width: 60 }]}
+                                value={currentY}
+                                onChangeText={(val) => updateDob(currentD, currentM, val.slice(0, 4))}
+                                placeholder="AAAA"
+                                keyboardType="numeric"
+                                maxLength={4}
+                            />
+                        </View>
+                    </View>
+                </View>
+            );
+        }
+
         return (
             <View style={styles.infoItem}>
                 <View style={[styles.infoIcon, { backgroundColor: color + '15' }]}>
@@ -61,7 +124,7 @@ const InfoItem = ({ icon, label, value, color, isEditing, editData, setEditData,
                         style={styles.editInput}
                         value={editData[field]?.toString()}
                         onChangeText={(txt) => setEditData({ ...editData, [field]: txt })}
-                        keyboardType={field === 'poids' || field === 'taille' || field === 'telephone' || field === 'age' ? 'numeric' : 'default'}
+                        keyboardType={field === 'poids' || field === 'taille' || field === 'telephone' ? 'numeric' : 'default'}
                         autoFocus={false}
                     />
                 </View>
@@ -148,8 +211,18 @@ export default function ProfileScreen({ navigation }: Props) {
                 contact_ice_tel: 'contact_ice_tel',
             };
 
+            // Special handling for birthdate and age
+            if (editData.date_de_naissance && editData.date_de_naissance !== profile.date_de_naissance) {
+                const newAge = calculateAgeFromDob(editData.date_de_naissance);
+                if (newAge !== null) {
+                    await updateMedicalProfile('date_de_naissance', editData.date_de_naissance);
+                    await updateMedicalProfile('age', newAge);
+                    editData.age = newAge;
+                }
+            }
+
             for (const [key, value] of Object.entries(editData)) {
-                if (fieldMappings[key] && value !== profile[key]) {
+                if (fieldMappings[key] && value !== profile[key] && key !== 'age' && !key.startsWith('temp')) {
                     await updateMedicalProfile(key, value);
                 }
             }
@@ -166,6 +239,18 @@ export default function ProfileScreen({ navigation }: Props) {
     };
 
     if (!profile) return null;
+
+    const imcValue = (profile.poids > 0 && profile.taille > 0) ? calculateIMC(profile.poids, profile.taille) : 0;
+    const getImcLabel = (val: number) => {
+        if (val === 0) return 'Non calculé';
+        if (val < 18.5) return 'Insuffisance pondérale';
+        if (val < 25) return 'Poids normal';
+        if (val < 30) return 'Surpoids';
+        if (val < 35) return 'Obésité modérée';
+        if (val < 40) return 'Obésité sévère';
+        return 'Obésité morbide';
+    };
+    const imcColor = imcValue < 18.5 || imcValue >= 25 ? '#EF4444' : '#10B981';
 
     return (
         <KeyboardAvoidingView
@@ -220,7 +305,7 @@ export default function ProfileScreen({ navigation }: Props) {
                         />
                         <Divider />
                         <InfoItem
-                            icon="transgender-outline" label="Sexe" value={profile.sexe} color="#8B5CF6"
+                            icon="transgender-outline" label="Sexe" value={profile.sexe === 'M' || profile.sexe === 'Masculin' ? 'Homme' : (profile.sexe === 'F' || profile.sexe === 'Féminin' ? 'Femme' : profile.sexe)} color="#8B5CF6"
                             isEditing={isEditing} editData={editData} setEditData={setEditData} field="sexe"
                             type="select" options={['Homme', 'Femme']}
                         />
@@ -240,6 +325,14 @@ export default function ProfileScreen({ navigation }: Props) {
                         <InfoItem
                             icon="water-outline" label="Groupe Sanguin" value={profile.groupeSanguin} color="#F59E0B"
                             isEditing={isEditing} editData={editData} setEditData={setEditData} field="groupeSanguin"
+                            type="select" options={['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-']}
+                        />
+                        <Divider />
+                        <InfoItem
+                            icon="medical-outline" label="IMC (Indice de Masse Corporelle)" 
+                            value={imcValue > 0 ? `${imcValue.toFixed(1)} (${getImcLabel(imcValue)})` : 'Non calculé'} 
+                            color={imcColor}
+                            isEditing={false} // Always read-only
                         />
                     </InfoSection>
 
@@ -285,7 +378,19 @@ const styles = StyleSheet.create({
     editButtonText: { color: '#039790', fontWeight: '800', fontSize: 14 },
     saveButton: { backgroundColor: '#039790' },
     saveButtonText: { color: '#FFFFFF' },
-    selectRow: { flexDirection: 'row', gap: 10, marginTop: 5 },
-    selectBtn: { paddingHorizontal: 15, paddingVertical: 8, borderRadius: 20, borderWidth: 1, borderColor: '#E2E8F0' },
-    selectBtnText: { fontSize: 14, fontWeight: '700', color: '#64748B' },
+    selectRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 5 },
+    selectBtn: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16, borderWidth: 1, borderColor: '#E2E8F0' },
+    selectBtnText: { fontSize: 13, fontWeight: '700', color: '#64748B' },
+    dateInputRow: { flexDirection: 'row', alignItems: 'center', marginTop: 5 },
+    dateInput: { 
+        fontSize: 16, 
+        fontWeight: '700', 
+        color: '#039790', 
+        borderBottomWidth: 1, 
+        borderBottomColor: '#E2E8F0',
+        width: 40,
+        textAlign: 'center',
+        paddingVertical: 2
+    },
+    dateSeparator: { marginHorizontal: 8, fontSize: 18, color: '#64748B', fontWeight: '500' },
 });

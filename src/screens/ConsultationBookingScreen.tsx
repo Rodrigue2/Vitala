@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, Pressable, ScrollView, TextInput, Dimensions, Alert, Modal } from 'react-native';
+import { View, Text, StyleSheet, Pressable, ScrollView, TextInput, Dimensions, Alert, Modal, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -8,6 +8,9 @@ import { RootStackParamList } from '../navigation/types';
 import { BackgroundOrbs } from '../components/BackgroundOrbs';
 import { getActiveDossierCode, saveRendezVous, saveNotification, getCliniques, Clinique } from '../services/database';
 import * as Location from 'expo-location';
+import axios from 'axios';
+
+const API_BASE_URL = 'http://127.0.0.1:8000';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'ConsultationBooking'>;
 
@@ -17,8 +20,9 @@ const ConsultationBookingScreen = ({ route, navigation }: Props) => {
     const { doctor, category } = route.params;
     const [selectedDate, setSelectedDate] = useState(0);
     const [selectedTime, setSelectedTime] = useState<string | null>(null);
-    const [reason, setReason] = useState('');
+    const [reason, setReason] = useState(route.params.motif || '');
     const [loading, setLoading] = useState(false);
+
     const [cliniques, setCliniques] = useState<Clinique[]>([]);
     const [selectedClinique, setSelectedClinique] = useState<number | null>(null);
     const [isTimeModalVisible, setIsTimeModalVisible] = useState(false);
@@ -28,6 +32,9 @@ const ConsultationBookingScreen = ({ route, navigation }: Props) => {
     const [tempModalite, setTempModalite] = useState<'presentiel' | 'en_ligne' | null>(null);
     const [tempReason, setTempReason] = useState<string[]>([]);
     const [userLocation, setUserLocation] = useState<{ lat: number, lng: number } | null>(null);
+    const [rankedCliniques, setRankedCliniques] = useState<any[]>([]);
+    const [availableSlots, setAvailableSlots] = useState<{ id: number, heure: string }[]>([]);
+    const [selectedSlotId, setSelectedSlotId] = useState<number | null>(null);
 
     const getSymptomsForCategory = (cat: string) => {
         let specificSymptoms: string[] = [];
@@ -208,6 +215,9 @@ const ConsultationBookingScreen = ({ route, navigation }: Props) => {
             ];
         }
 
+        // Add universal options
+        specificSymptoms.push("Suivi médical", "Autre");
+
         // Return only the specific symptoms for the selected category (as requested)
         return specificSymptoms;
     };
@@ -215,9 +225,14 @@ const ConsultationBookingScreen = ({ route, navigation }: Props) => {
     const reasons = getSymptomsForCategory(category);
 
     useEffect(() => {
-        loadCliniques();
         requestLocation();
     }, []);
+
+    useEffect(() => {
+        if (userLocation) {
+            loadCliniques();
+        }
+    }, [userLocation, selectedDate]);
 
     const requestLocation = async () => {
         try {
@@ -235,8 +250,42 @@ const ConsultationBookingScreen = ({ route, navigation }: Props) => {
     };
 
     const loadCliniques = async () => {
-        const data = await getCliniques();
-        setCliniques(data);
+        setLoading(true);
+        try {
+            // Normalisation de la spécialité pour correspondre au backend (minuscules, sans accents si possible)
+            const normalizedCategory = category.toLowerCase().trim();
+            
+            const response = await axios.post(`${API_BASE_URL}/cliniques/search`, {
+                date: dates[selectedDate].full,
+                specialite: normalizedCategory,
+                user_lat: userLocation?.lat || 5.35,
+                user_lng: userLocation?.lng || -4.01
+            });
+            setRankedCliniques(response.data);
+        } catch (e: any) {
+            console.error('Search error details:', e);
+            if (e.code === 'ERR_NETWORK') {
+                console.warn('⚠️ Erreur Réseau : Vérifiez que le backend FastAPI est lancé sur le port 8000 et que le CORS est activé.');
+            }
+            Alert.alert('Erreur', 'Impossible de récupérer les cliniques disponibles. Vérifiez votre connexion au serveur.');
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const loadSlots = async (clinicId: number) => {
+        try {
+            const response = await axios.get(`${API_BASE_URL}/slots`, {
+                params: {
+                    clinic_id: clinicId,
+                    date: dates[selectedDate].full,
+                    specialite: category
+                }
+            });
+            setAvailableSlots(response.data);
+        } catch (e) {
+            console.error('Slots error:', e);
+        }
     };
 
     const calculateDistance = (lat1: number, lon1: number, lat2: number, lon2: number) => {
@@ -251,13 +300,6 @@ const ConsultationBookingScreen = ({ route, navigation }: Props) => {
         return R * c;
     };
 
-    const sortedCliniques = [...cliniques].sort((a, b) => {
-        if (!userLocation) return 0;
-        const distA = calculateDistance(userLocation.lat, userLocation.lng, a.latitude, a.longitude);
-        const distB = calculateDistance(userLocation.lat, userLocation.lng, b.latitude, b.longitude);
-        return distA - distB;
-    });
-
     // Générer les 7 prochains jours
     const dates = Array.from({ length: 7 }, (_, i) => {
         const d = new Date();
@@ -269,7 +311,30 @@ const ConsultationBookingScreen = ({ route, navigation }: Props) => {
         };
     });
 
-    const times = ['09:00', '10:00', '11:00', '14:00', '15:00', '16:00', '17:00'];
+    // Générer les créneaux horaires : 15 min consultation + 5 min pause = 20 min par créneau
+    const generateTimes = () => {
+        let slots: string[] = [];
+        let start = 8 * 60; // 08:00
+        let end = 18 * 60;  // 18:00
+        let interval = 20;
+
+        for (let current = start; current < end; current += interval) {
+            // Pause entre 12:00 et 14:00
+            if (current >= 12 * 60 && current < 14 * 60) continue;
+            
+            let hh = Math.floor(current / 60);
+            let mm = current % 60;
+            slots.push(`${hh.toString().padStart(2, '0')}:${mm.toString().padStart(2, '0')}`);
+        }
+        return slots;
+    };
+
+    const times = generateTimes();
+
+    // Logic removed as it is now handled by the backend
+    // rankedCliniques is now a state updated by loadCliniques()
+
+
 
     const handleConfirm = async (overrideData?: { time: string, modalite: string, reason: string }) => {
         const finalTime = overrideData?.time || selectedTime;
@@ -288,6 +353,16 @@ const ConsultationBookingScreen = ({ route, navigation }: Props) => {
 
         setLoading(true);
         try {
+            // STEP 1: Lock the slot on the backend
+            if (selectedSlotId) {
+                const lockResp = await axios.post(`${API_BASE_URL}/slots/lock`, {
+                    slot_id: selectedSlotId
+                });
+                if (!lockResp.data.success) {
+                    throw new Error('Impossible de verrouiller le créneau.');
+                }
+            }
+
             const codeDossier = await getActiveDossierCode();
             if (!codeDossier) {
                 Alert.alert('Erreur', 'Aucun dossier patient trouvé.');
@@ -337,7 +412,7 @@ const ConsultationBookingScreen = ({ route, navigation }: Props) => {
                     <Pressable onPress={() => navigation.goBack()} style={styles.backButton}>
                         <Ionicons name="arrow-back" size={24} color="#1E293B" />
                     </Pressable>
-                    <Text style={styles.headerTitle}>Programmer un RDV</Text>
+                    <Text style={styles.headerTitle}>RDV en clinique</Text>
                     <View style={{ width: 44 }} />
                 </View>
 
@@ -345,20 +420,21 @@ const ConsultationBookingScreen = ({ route, navigation }: Props) => {
 
                     {/* Doctor Info */}
                     <View style={styles.doctorSummary}>
-                        <View style={[styles.iconCircle, doctor?.name?.includes('Service') && { backgroundColor: '#F0FDFA' }]}>
+                        <View style={[styles.iconCircle, (doctor?.nom?.includes('Service') || doctor?.prenom?.includes('Service')) && { backgroundColor: '#F0FDFA' }]}>
                             <Ionicons
-                                name={doctor?.name?.includes('Service') ? "medical" : "person"}
+                                name={(doctor?.nom?.includes('Service') || doctor?.prenom?.includes('Service')) ? "medical" : "person"}
                                 size={30}
-                                color={doctor?.name?.includes('Service') ? "#039790" : "#039790"}
+                                color={(doctor?.nom?.includes('Service') || doctor?.prenom?.includes('Service')) ? "#039790" : "#039790"}
                             />
                         </View>
                         <View style={{ marginLeft: 16, flex: 1 }}>
-                            <Text style={styles.doctorName}>{doctor?.name || "Service Médical"}</Text>
+                            <Text style={styles.doctorName}>{doctor ? `${doctor.prenom} ${doctor.nom}` : "Service Médical"}</Text>
                             <Text style={styles.doctorSpec}>
-                                {doctor?.name?.includes('Service') ? `Consultation spécialisée` : (doctor?.specialty || "Médecin Spécialiste")}
+                                {(doctor?.nom?.includes('Service') || doctor?.prenom?.includes('Service')) ? `Consultation spécialisée` : (doctor?.specialite || "Médecin Spécialiste")}
                             </Text>
                         </View>
                     </View>
+
 
                     {/* Date Selection */}
                     <Text style={styles.sectionTitle}>Choisir une date</Text>
@@ -376,78 +452,117 @@ const ConsultationBookingScreen = ({ route, navigation }: Props) => {
                     </ScrollView>
 
                     {/* Clinique Selection */}
-                    <Text style={styles.sectionTitle}>Choisir une clinique</Text>
-                    <Text style={styles.sectionSubtitle}>Établissements les plus proches de vous</Text>
+                    <Text style={styles.sectionTitle}>Cliniques disponibles</Text>
+                    <Text style={styles.sectionSubtitle}>
+                        Triées par pertinence · {dates[selectedDate]?.day} {dates[selectedDate]?.num}
+                    </Text>
                     <View style={styles.cliniqueList}>
-                        {sortedCliniques.map((c) => {
-                            const distance = userLocation
-                                ? calculateDistance(userLocation.lat, userLocation.lng, c.latitude, c.longitude).toFixed(1)
-                                : null;
-
+                        {rankedCliniques.map((c, index) => {
+                            const isSelected = selectedClinique === c.id;
+                            const palettes = [
+                                { accent: '#039790', light: '#F0FDFA', grad: ['#039790', '#06B6D4'] as [string,string] },
+                                { accent: '#7C3AED', light: '#F5F3FF', grad: ['#7C3AED', '#A78BFA'] as [string,string] },
+                                { accent: '#D97706', light: '#FFFBEB', grad: ['#D97706', '#FBBF24'] as [string,string] },
+                                { accent: '#DC2626', light: '#FEF2F2', grad: ['#DC2626', '#F87171'] as [string,string] },
+                                { accent: '#2563EB', light: '#EFF6FF', grad: ['#2563EB', '#60A5FA'] as [string,string] },
+                            ];
+                            const p = palettes[index % palettes.length];
                             return (
                                 <Pressable
                                     key={c.id}
                                     onPress={() => {
-                                        setSelectedClinique(c.id);
+                                        setSelectedClinique(c.clinic_id);
+                                        loadSlots(c.clinic_id);
                                         setTempSelectedTime(selectedTime);
                                         setModalStep('time');
                                         setIsTimeModalVisible(true);
                                     }}
-                                    style={[styles.cliniqueCard, selectedClinique === c.id && styles.cliniqueCardActive]}
                                 >
-                                    <View style={{ flex: 1 }}>
-                                        <Text style={[styles.cliniqueName, selectedClinique === c.id && styles.textWhite]}>{c.nom}</Text>
-                                        <Text style={[styles.cliniqueDetails, selectedClinique === c.id && styles.textWhiteOpacity]}>
-                                            {c.commune}, {c.quartier}
-                                        </Text>
-                                    </View>
-                                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                                        {distance && (
-                                            <View style={[styles.distanceBadge, selectedClinique === c.id && { backgroundColor: 'rgba(255,255,255,0.2)' }]}>
-                                                <Ionicons name="location" size={12} color={selectedClinique === c.id ? "#FFF" : "#039790"} />
-                                                <Text style={[styles.distanceText, selectedClinique === c.id && styles.textWhite]}>{distance} km</Text>
+                                    {selectedClinique === c.clinic_id ? (
+                                        <LinearGradient
+                                            colors={p.grad}
+                                            start={{ x: 0, y: 0 }}
+                                            end={{ x: 1, y: 1 }}
+                                            style={styles.cliniqueCardSelected}
+                                        >
+                                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+                                                {/* Icon */}
+                                                <View style={styles.cliniqueIconSelected}>
+                                                    <Ionicons name="business" size={22} color="#FFF" />
+                                                </View>
+                                                <View style={{ flex: 1 }}>
+                                                    <Text style={styles.cliniqueNameSelected}>{c.nom}</Text>
+                                                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 }}>
+                                                        <Ionicons name="location-outline" size={11} color="rgba(255,255,255,0.7)" />
+                                                        <Text style={styles.cliniqueDetailsSelected}>Proximité : {c.distance} km</Text>
+                                                    </View>
+                                                </View>
+                                                <View style={styles.distancePillSelected}>
+                                                    <Text style={styles.distancePillSelectedText}>Score: {c.score}</Text>
+                                                </View>
                                             </View>
-                                        )}
-                                        <Ionicons
-                                            name="chevron-forward"
-                                            size={20}
-                                            color={selectedClinique === c.id ? "#FFF" : "#94A3B8"}
-                                        />
-                                    </View>
+
+                                            <View style={styles.cliniqueCardDividerSelected} />
+
+                                            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                                                    <View style={styles.slotDotSelected} />
+                                                    <Text style={styles.nextSlotTextSelected}>{c.prochain_slot || '--'}</Text>
+                                                    <Text style={styles.slotCountSelected}>· {c.nb_slots} créneaux</Text>
+                                                </View>
+                                                {c.badge && (
+                                                    <View style={styles.cliniqueBadgeSelected}>
+                                                        <Ionicons name={c.badge.includes('🔥') ? 'flash' : 'time'} size={10} color="#FFF" />
+                                                        <Text style={styles.cliniqueBadgeTextSelected}>{c.badge}</Text>
+                                                    </View>
+                                                )}
+                                            </View>
+                                        </LinearGradient>
+                                    ) : (
+                                        <View style={[styles.cliniqueCard, { borderLeftColor: p.accent }]}>
+                                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+                                                {/* Colored icon avatar */}
+                                                <View style={[styles.cliniqueIcon, { backgroundColor: p.light }]}>
+                                                    <Ionicons name="business" size={22} color={p.accent} />
+                                                </View>
+                                                <View style={{ flex: 1 }}>
+                                                    <Text style={styles.cliniqueName}>{c.nom}</Text>
+                                                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 }}>
+                                                        <Ionicons name="location-outline" size={11} color="#94A3B8" />
+                                                        <Text style={styles.cliniqueDetails}>Distance : {c.distance} km</Text>
+                                                    </View>
+                                                </View>
+                                                <View style={[styles.distancePill, { backgroundColor: p.light, borderColor: p.accent + '30' }]}>
+                                                    <Ionicons name="navigate" size={10} color={p.accent} />
+                                                    <Text style={[styles.distancePillText, { color: p.accent }]}>Score: {c.score}</Text>
+                                                </View>
+                                            </View>
+
+                                            <View style={styles.cliniqueCardDivider} />
+
+                                            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                                                    <View style={[styles.slotDot, { backgroundColor: p.accent }]} />
+                                                    <Text style={styles.nextSlotText}>{c.prochain_slot || '--'}</Text>
+                                                    <Text style={styles.slotCountText}>· {c.nb_slots} créneaux</Text>
+                                                </View>
+                                                {c.badge ? (
+                                                    <View style={[styles.cliniqueBadge, { backgroundColor: '#F0FDFA', borderColor: '#CCFBF1' }]}>
+                                                        <Ionicons name={c.badge.includes('🔥') ? 'flash' : 'time'} size={10} color="#059669" />
+                                                        <Text style={[styles.cliniqueBadgeText, { color: '#059669' }]}>{c.badge}</Text>
+                                                    </View>
+                                                ) : (
+                                                    <Ionicons name="chevron-forward" size={18} color="#CBD5E1" />
+                                                )}
+                                            </View>
+                                        </View>
+                                    )}
                                 </Pressable>
                             );
                         })}
                     </View>
 
-                    {/* Selected Info Summary (Visual feedback on main screen) */}
-                    {(selectedClinique || selectedTime || selectedModalite || reason) && (
-                        <View style={styles.selectionSummary}>
-                            {selectedClinique && (
-                                <View style={styles.summaryItem}>
-                                    <Ionicons name="business" size={16} color="#039790" />
-                                    <Text style={styles.summaryText}>Clinique : <Text style={{ fontWeight: '700' }}>{cliniques.find(c => c.id === selectedClinique)?.nom}</Text></Text>
-                                </View>
-                            )}
-                            {selectedTime && (
-                                <View style={styles.summaryItem}>
-                                    <Ionicons name="time" size={16} color="#039790" />
-                                    <Text style={styles.summaryText}>Heure : <Text style={{ fontWeight: '700' }}>{selectedTime}</Text></Text>
-                                </View>
-                            )}
-                            {selectedModalite && (
-                                <View style={styles.summaryItem}>
-                                    <Ionicons name="videocam" size={16} color="#039790" />
-                                    <Text style={styles.summaryText}>Mode : <Text style={{ fontWeight: '700' }}>{selectedModalite === 'presentiel' ? 'Présentiel' : 'En ligne'}</Text></Text>
-                                </View>
-                            )}
-                            {reason && (
-                                <View style={styles.summaryItem}>
-                                    <Ionicons name="help-circle" size={16} color="#039790" />
-                                    <Text style={styles.summaryText}>Motif : <Text style={{ fontWeight: '700' }}>{reason}</Text></Text>
-                                </View>
-                            )}
-                        </View>
-                    )}
+
                 </ScrollView>
 
                 {/* Time Selection Modal */}
@@ -469,17 +584,23 @@ const ConsultationBookingScreen = ({ route, navigation }: Props) => {
                                 <>
                                     <Text style={styles.modalTitle}>Sélectionnez une heure</Text>
                                     <Text style={styles.modalSubtitle}>
-                                        Créneaux disponibles pour {cliniques.find(c => c.id === selectedClinique)?.nom}
+                                        Créneaux disponibles pour {rankedCliniques.find(c => c.clinic_id === selectedClinique)?.nom}
                                     </Text>
 
                                     <View style={styles.timeGrid}>
-                                        {times.map((t) => (
+                                        {availableSlots.map((slot) => (
                                             <Pressable
-                                                key={t}
-                                                onPress={() => setTempSelectedTime(t)}
-                                                style={[styles.timeCard, tempSelectedTime === t && styles.timeCardActive]}
+                                                key={slot.id}
+                                                onPress={() => {
+                                                    setTempSelectedTime(slot.heure);
+                                                    setSelectedSlotId(slot.id);
+                                                }}
+                                                style={[styles.timeCard, tempSelectedTime === slot.heure && styles.timeCardActive]}
                                             >
-                                                <Text style={[styles.timeText, tempSelectedTime === t && styles.textWhite]}>{t}</Text>
+                                                <Text style={[
+                                                    styles.timeText,
+                                                    tempSelectedTime === slot.heure && styles.textWhite
+                                                ]}>{slot.heure}</Text>
                                             </Pressable>
                                         ))}
                                     </View>
@@ -554,13 +675,19 @@ const ConsultationBookingScreen = ({ route, navigation }: Props) => {
                                         <Pressable
                                             style={[styles.modalBtn, styles.modalBtnPrimary]}
                                             onPress={() => {
-                                                setModalStep('reason');
-                                                // Initialize tempReason with current reason if set; else keep it empty
-                                                setTempReason(reason ? reason.split(', ') : []);
+                                                if (reason) {
+                                                    // Ensure tempReason is synchronized with reason before skipping
+                                                    setTempReason(reason.split(', '));
+                                                    setModalStep('summary');
+                                                } else {
+                                                    setModalStep('reason');
+                                                    setTempReason([]);
+                                                }
                                             }}
                                         >
                                             <Text style={styles.modalBtnTextPrimary}>Suivant</Text>
                                         </Pressable>
+
                                     </View>
                                 </>
                             )}
@@ -650,10 +777,17 @@ const ConsultationBookingScreen = ({ route, navigation }: Props) => {
                                     <View style={styles.modalActions}>
                                         <Pressable
                                             style={[styles.modalBtn, styles.modalBtnSecondary]}
-                                            onPress={() => setModalStep('reason')}
+                                            onPress={() => {
+                                                if (route.params.motif) {
+                                                    setModalStep('mode');
+                                                } else {
+                                                    setModalStep('reason');
+                                                }
+                                            }}
                                         >
                                             <Text style={styles.modalBtnTextSecondary}>Retour</Text>
                                         </Pressable>
+
                                         <Pressable
                                             style={[styles.modalBtn, styles.modalBtnPrimary, loading && styles.modalBtnDisabled]}
                                             onPress={() => {
@@ -959,31 +1093,176 @@ const styles = StyleSheet.create({
         marginBottom: 16,
     },
     cliniqueList: {
-        gap: 12,
+        gap: 16,
         marginBottom: 24,
     },
     cliniqueCard: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        backgroundColor: '#F1F5F9',
-        padding: 16,
-        borderRadius: 20,
+        backgroundColor: '#FFFFFF',
+        borderRadius: 24,
         borderWidth: 1,
-        borderColor: 'transparent',
+        borderColor: '#F1F5F9',
+        borderLeftWidth: 6,
+        paddingHorizontal: 20,
+        paddingVertical: 20,
+        marginBottom: 4,
+        ...Platform.select({
+            ios: {
+                shadowColor: '#64748B',
+                shadowOffset: { width: 0, height: 8 },
+                shadowOpacity: 0.1,
+                shadowRadius: 12,
+            },
+            android: { elevation: 4 },
+            web: { boxShadow: '0 8px 16px rgba(100, 116, 139, 0.1)' }
+        })
     },
     cliniqueCardActive: {
         backgroundColor: '#039790',
+        borderColor: '#039790',
+        borderLeftColor: '#027A74',
+    },
+    cliniqueCardSelected: {
+        borderRadius: 24,
+        paddingHorizontal: 20,
+        paddingVertical: 20,
+        borderLeftWidth: 6,
+        borderLeftColor: 'rgba(255,255,255,0.4)',
+        ...Platform.select({
+            ios: {
+                shadowOffset: { width: 0, height: 12 },
+                shadowOpacity: 0.3,
+                shadowRadius: 20,
+            },
+            android: { elevation: 10 },
+            web: { boxShadow: '0 12px 24px rgba(0, 0, 0, 0.2)' }
+        })
+    },
+    cliniqueAccentBar: {
+        width: 4,
+        borderRadius: 4,
+        marginRight: 14,
+        alignSelf: 'stretch',
+    },
+    cliniqueCardDivider: {
+        height: 1,
+        backgroundColor: '#F1F5F9',
+        marginVertical: 12,
     },
     cliniqueName: {
         fontSize: 15,
-        fontWeight: '700',
+        fontWeight: '800',
         color: '#0F172A',
-        marginBottom: 2,
+        letterSpacing: -0.2,
     },
     cliniqueDetails: {
         fontSize: 12,
         color: '#64748B',
+        fontWeight: '500',
     },
+    distancePill: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 5,
+        paddingHorizontal: 10,
+        paddingVertical: 6,
+        borderRadius: 14,
+        borderWidth: 1,
+    },
+    distancePillText: {
+        fontSize: 12,
+        fontWeight: '900',
+    },
+    nextSlotText: {
+        fontSize: 13,
+        fontWeight: '800',
+        color: '#0F172A',
+    },
+    slotDot: {
+        width: 8,
+        height: 8,
+        borderRadius: 4,
+        marginRight: 4,
+    },
+    slotCountText: {
+        fontSize: 12,
+        color: '#94A3B8',
+        fontWeight: '500',
+    },
+
+    // Selected (gradient) card styles
+    cliniqueIcon: {
+        width: 48,
+        height: 48,
+        borderRadius: 16,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    cliniqueIconSelected: {
+        width: 48,
+        height: 48,
+        borderRadius: 16,
+        backgroundColor: 'rgba(255,255,255,0.2)',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    cliniqueNameSelected: {
+        fontSize: 15,
+        fontWeight: '800',
+        color: '#FFFFFF',
+        letterSpacing: -0.2,
+    },
+    cliniqueDetailsSelected: {
+        fontSize: 12,
+        color: 'rgba(255,255,255,0.7)',
+        fontWeight: '500',
+    },
+    cliniqueCardDividerSelected: {
+        height: 1,
+        backgroundColor: 'rgba(255,255,255,0.2)',
+        marginVertical: 12,
+    },
+    distancePillSelected: {
+        backgroundColor: 'rgba(255,255,255,0.25)',
+        borderRadius: 14,
+        paddingHorizontal: 12,
+        paddingVertical: 6,
+    },
+    distancePillSelectedText: {
+        fontSize: 11,
+        fontWeight: '800',
+        color: '#FFFFFF',
+    },
+    slotDotSelected: {
+        width: 7,
+        height: 7,
+        borderRadius: 4,
+        backgroundColor: 'rgba(255,255,255,0.7)',
+    },
+    nextSlotTextSelected: {
+        fontSize: 13,
+        fontWeight: '800',
+        color: '#FFFFFF',
+    },
+    slotCountSelected: {
+        fontSize: 12,
+        color: 'rgba(255,255,255,0.8)',
+        fontWeight: '600',
+    },
+    cliniqueBadgeSelected: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 4,
+        paddingHorizontal: 8,
+        paddingVertical: 4,
+        borderRadius: 8,
+        backgroundColor: 'rgba(255,255,255,0.2)',
+    },
+    cliniqueBadgeTextSelected: {
+        fontSize: 11,
+        fontWeight: '700',
+        color: '#FFFFFF',
+    },
+
     distanceBadge: {
         flexDirection: 'row',
         alignItems: 'center',
@@ -1021,5 +1300,21 @@ const styles = StyleSheet.create({
         color: '#FFF',
         fontSize: 16,
         fontWeight: '800',
-    }
+    },
+    cliniqueBadge: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        paddingHorizontal: 10,
+        paddingVertical: 5,
+        borderRadius: 12,
+        borderWidth: 1,
+        alignSelf: 'flex-start',
+        marginBottom: 2,
+    },
+    cliniqueBadgeText: {
+        fontSize: 11,
+        fontWeight: '800',
+        letterSpacing: 0.2,
+    },
 });

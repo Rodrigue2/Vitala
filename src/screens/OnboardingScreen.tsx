@@ -12,8 +12,8 @@ const { width, height } = Dimensions.get('window');
 const SLIDES = [
     {
         id: '1',
-        title: 'Assistant Médical IA',
-        subtitle: 'Votre santé entre de bonnes mains. Discutez avec Dr. Esdras pour un pré-diagnostic rapide et précis.',
+        title: 'Assistant Médical',
+        subtitle: 'Votre santé entre de bonnes mains. Discutez avec Dr. Esdras pour une assistance médicale rapide et précise.',
         icon: 'chatbubbles-outline',
         color: '#039790',
         colors: ['#039790', '#02665E'],
@@ -50,6 +50,14 @@ const SLIDES = [
         color: '#8B5CF6',
         colors: ['#8B5CF6', '#7C3AED'],
     },
+    {
+        id: '6',
+        title: 'Pharmacie',
+        subtitle: 'Commandez depuis votre position tous vos médicaments en pharmacie.',
+        icon: 'medkit-outline',
+        color: '#10B981',
+        colors: ['#10B981', '#059669'],
+    },
 ];
 
 const OnboardingScreen = ({ navigation }: any) => {
@@ -78,6 +86,18 @@ const OnboardingScreen = ({ navigation }: any) => {
     }).current;
 
     const viewConfig = useRef({ viewAreaCoveragePercentThreshold: 50 }).current;
+
+    React.useEffect(() => {
+        const timer = setInterval(() => {
+            if (currentIndex < SLIDES.length - 1) {
+                slidesRef.current?.scrollToIndex({ index: currentIndex + 1, animated: true });
+            } else {
+                clearInterval(timer);
+            }
+        }, 4000);
+
+        return () => clearInterval(timer);
+    }, [currentIndex]);
 
     const scrollToNext = () => {
         if (currentIndex < SLIDES.length - 1) {

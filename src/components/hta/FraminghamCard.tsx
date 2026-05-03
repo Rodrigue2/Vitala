@@ -2,6 +2,7 @@ import React from 'react';
 import { View, Text, StyleSheet, Pressable } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
+import { useNavigation } from '@react-navigation/native';
 import { FraminghamResult } from '../../services/FraminghamService';
 
 interface Props {
@@ -11,6 +12,8 @@ interface Props {
 }
 
 export default function FraminghamCard({ result, missingData, onActivatePlan }: Props) {
+    const navigation = useNavigation<any>();
+
     if (missingData || !result) {
         return (
             <View style={styles.card}>
@@ -60,6 +63,36 @@ export default function FraminghamCard({ result, missingData, onActivatePlan }: 
                     </View>
                 ))}
             </View>
+
+            {(result.riskLevel === 'modere' || result.riskLevel === 'eleve') && (
+                <View style={styles.premiumCtaCard}>
+                    <LinearGradient
+                        colors={[iconColor, iconColor + 'DD']}
+                        style={styles.premiumCtaGradient}
+                    >
+                        <View style={styles.premiumCtaContent}>
+                            <View style={styles.premiumCtaIconWrap}>
+                                <Ionicons name="sparkles" size={24} color="#FFF" />
+                            </View>
+                            <View style={{ flex: 1 }}>
+                                <Text style={styles.premiumCtaTitle}>RETOUR À L'ÉQUILIBRE</Text>
+                                <Text style={styles.premiumCtaDesc}>
+                                    Prends en mains ta tension artérielle et évite les complications telles que l'AVC en suivant notre programme équilibre
+                                </Text>
+                            </View>
+                        </View>
+                        <Pressable 
+                            style={styles.premiumCtaBtn}
+                            onPress={() => navigation.navigate('EquilibreDashboard')}
+                        >
+                            <Text style={styles.premiumCtaBtnText}>Lancer le programme</Text>
+                            <Ionicons name="arrow-forward" size={18} color={iconColor} />
+                        </Pressable>
+                    </LinearGradient>
+                </View>
+            )}
+
+
 
             {/* Follow-up activation removed for moderate/high risk as requested */}
             {/* 
@@ -211,5 +244,62 @@ const styles = StyleSheet.create({
         color: '#fff',
         fontSize: 14,
         fontWeight: '900'
+    },
+    premiumCtaCard: {
+        width: '100%',
+        marginTop: 20,
+        borderRadius: 24,
+        overflow: 'hidden',
+        elevation: 8,
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.2,
+        shadowRadius: 12,
+    },
+    premiumCtaGradient: {
+        padding: 20,
+    },
+    premiumCtaContent: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 16,
+        marginBottom: 16,
+    },
+    premiumCtaIconWrap: {
+        width: 48,
+        height: 48,
+        borderRadius: 16,
+        backgroundColor: 'rgba(255,255,255,0.2)',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    premiumCtaTitle: {
+        fontSize: 12,
+        fontWeight: '900',
+        color: 'rgba(255,255,255,0.8)',
+        letterSpacing: 1.5,
+        marginBottom: 4,
+    },
+    premiumCtaDesc: {
+        fontSize: 14,
+        fontWeight: '700',
+        color: '#FFF',
+        lineHeight: 20,
+    },
+    premiumCtaBtn: {
+        backgroundColor: '#FFF',
+        paddingVertical: 12,
+        paddingHorizontal: 20,
+        borderRadius: 14,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+    },
+    premiumCtaBtnText: {
+        fontSize: 14,
+        fontWeight: '900',
     }
 });
+
+

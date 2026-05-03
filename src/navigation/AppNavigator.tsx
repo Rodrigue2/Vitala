@@ -28,6 +28,8 @@ import HTAFraminghamScreen from '../screens/HTAFraminghamScreen';
 import HTASuiviTab from '../components/hta/HTASuiviTab';
 import HTAMedicationsTab from '../components/hta/HTAMedicationsTab';
 import SecurityScreen from '../screens/SecurityScreen';
+import AlphaVitalityScreen from '../screens/AlphaVitalityScreen';
+import DestressScreen from '../screens/DestressScreen';
 
 import {
   OrdonnancesScreen,
@@ -37,12 +39,32 @@ import {
   ConstantesScreen,
   ActiviteScreen,
   ConsultationScreen,
+  BodyPartSelectionScreen,
+  SymptomSelectionScreen,
   ConsultationCategorieScreen,
   SubscriptionScreen,
   SettingsScreen,
   ProfileScreen,
   PrivacyScreen,
+  ConsultationBookingScreen,
+  HospitalMapScreen,
+  DocumentGalleryScreen,
+  ProstatePlanScreen,
+  ProstateTrackingScreen,
+  ProstateAssessmentScreen,
+  ProstatePreventionScreen,
+  ProstateRecommendationsScreen,
+  MealEvaluationScreen,
+  MedicamentSearchScreen,
+  FAQScreen,
+  ConsultationMotifScreen,
+  PsychologySevenDayScreen,
+  MedicalFolderHubScreen,
+  DiseaseRiskScreen,
+  PsychologyFourteenDayScreen,
+  EquilibreDashboardScreen,
 } from '../screens';
+
 
 import { RootStackParamList } from './types';
 
@@ -57,12 +79,15 @@ function AppNavigator() {
       <Stack.Screen name="Notification" component={NotificationScreen} options={{ headerShown: false }} />
       <Stack.Screen name="Plan" component={PlanScreen} />
       <Stack.Screen name="Consultation" component={ConsultationScreen} />
+      <Stack.Screen name="BodyPartSelection" component={BodyPartSelectionScreen} options={{ title: 'Touchez là où vous avez mal' }} />
+      <Stack.Screen name="SymptomSelection" component={SymptomSelectionScreen} options={{ title: 'Symptômes' }} />
       <Stack.Screen name="ConsultationCategorie" component={ConsultationCategorieScreen} />
       <Stack.Screen name="Ordonnance" component={OrdonnancesScreen} options={{ title: 'Ordonnances' }} />
       <Stack.Screen name="Traitement" component={TraitementScreen} options={{ title: 'Traitements' }} />
       <Stack.Screen name="Grossesse" component={GrossesseScreen} options={{ title: 'Grossesse et Cycle' }} />
       <Stack.Screen name="Antecedent" component={AntecedentScreen} options={{ title: 'Antécédents familial' }} />
       <Stack.Screen name="Pharmacie" component={PharmacieScreen} />
+      <Stack.Screen name="MedicamentSearch" component={MedicamentSearchScreen} />
       <Stack.Screen name="Pass" component={WalletScreen} />
       <Stack.Screen
         name="DetailOrdonnance"
@@ -87,13 +112,32 @@ function AppNavigator() {
       <Stack.Screen name="HTAFramingham" component={HTAFraminghamScreen} />
       <Stack.Screen name="HTASuivi" component={HTASuiviTab} />
       <Stack.Screen name="HTAMedications" component={HTAMedicationsTab} />
+      <Stack.Screen name="ProstatePrevention" component={ProstatePreventionScreen} options={{ headerShown: false }} />
+      <Stack.Screen name="ProstateAssessment" component={ProstateAssessmentScreen} options={{ headerShown: false }} />
+      <Stack.Screen name="ProstateRecommendations" component={ProstateRecommendationsScreen} options={{ headerShown: false }} />
+      <Stack.Screen name="ProstatePlan" component={ProstatePlanScreen} options={{ headerShown: false }} />
+      <Stack.Screen name="ProstateTracking" component={ProstateTrackingScreen} options={{ headerShown: false }} />
       <Stack.Screen name="Constantes" component={ConstantesScreen} options={{ headerShown: false }} />
       <Stack.Screen name="Activite" component={ActiviteScreen} options={{ headerShown: false }} />
       <Stack.Screen name="Subscription" component={SubscriptionScreen} options={{ headerShown: false }} />
       <Stack.Screen name="Settings" component={SettingsScreen} options={{ headerShown: false }} />
       <Stack.Screen name="Profile" component={ProfileScreen} options={{ headerShown: false }} />
       <Stack.Screen name="Security" component={SecurityScreen} options={{ headerShown: false }} />
-      <Stack.Screen name="Privacy" component={PrivacyScreen} options={{ headerShown: false }} />
+      <Stack.Screen name="ConsultationMotif" component={ConsultationMotifScreen} options={{ title: 'Motif de consultation', headerShown: false }} />
+      <Stack.Screen name="ConsultationBooking" component={ConsultationBookingScreen} />
+
+      <Stack.Screen name="HospitalMap" component={HospitalMapScreen} options={{ title: 'Hôpital le plus proche' }} />
+      <Stack.Screen name="DocumentGallery" component={DocumentGalleryScreen} options={{ headerShown: false }} />
+      <Stack.Screen name="MealEvaluation" component={MealEvaluationScreen} options={{ headerShown: false }} />
+      <Stack.Screen name="AlphaVitality" component={AlphaVitalityScreen} options={{ headerShown: false }} />
+      <Stack.Screen name="FAQ" component={FAQScreen} options={{ headerShown: false }} />
+      <Stack.Screen name="Destress" component={DestressScreen} options={{ headerShown: false }} />
+      <Stack.Screen name="PsychologySevenDay" component={PsychologySevenDayScreen} options={{ headerShown: false }} />
+      <Stack.Screen name="MedicalFolderHub" component={MedicalFolderHubScreen} options={{ headerShown: false }} />
+      <Stack.Screen name="DiseaseRisk" component={DiseaseRiskScreen} options={{ headerShown: false }} />
+      <Stack.Screen name="EquilibreDashboard" component={EquilibreDashboardScreen} options={{ headerShown: false }} />
+      <Stack.Screen name="PsychologyFourteenDay" component={PsychologyFourteenDayScreen} options={{ headerShown: false }} />
+
     </Stack.Navigator>
   );
 }

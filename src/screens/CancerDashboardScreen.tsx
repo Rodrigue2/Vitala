@@ -140,7 +140,7 @@ export default function CancerDashboardScreen() {
                         <View style={[styles.iconCircle, { backgroundColor: '#F0F9FF' }]}>
                             <Ionicons name="calculator" size={24} color="#0EA5E9" />
                         </View>
-                        <Text style={styles.actionLabel}>Risque cancer</Text>
+                        <Text style={styles.actionLabel}>Risque cancer{"\n"}en 2 min</Text>
                         <Text style={styles.actionSub}>Score personnalisé</Text>
                     </Pressable>
 
